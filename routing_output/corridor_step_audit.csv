@@ -1,0 +1,7 @@
+direction,step_index,step_name,step_ref,ref_has_NH16_token,accepted_by_name_no_NH16_ref,status,length_in_modelled_stretch_km,start_along_modelled_stretch_km,end_along_modelled_stretch_km,start_latitude,start_longitude,end_latitude,end_longitude,maneuver,km_inside_S01_to_S30_check_stretch
+northbound,7,,NH16,True,False,NH16 ref,64.892,0.0,64.892,16.06539,80.140102,16.397368,80.547747,merge slight right,0.0
+northbound,8,,,False,False,other road: no NH16 ref and not accepted,0.371,64.892,65.264,16.397368,80.547747,16.399835,80.550042,turn slight left,0.0
+northbound,9,Vijayawada - Mangalagiri Road -  Old NH16 Road,,False,True,"named Old NH16 Road, no NH16 ref tag; alignment to be confirmed in the field on 14 Dec",0.152,65.264,65.416,16.399835,80.550042,16.40091,80.550927,fork slight right,0.0
+northbound,10,Vijayawada - Mangalagiri Road -  Old NH16 Road,,False,True,"named Old NH16 Road, no NH16 ref tag; alignment to be confirmed in the field on 14 Dec",9.996,65.416,75.412,16.40091,80.550927,16.466255,80.613469,continue straight,9.379
+southbound,9,Vijayawada - Mangalagiri Road -  Old NH16 Road,,False,True,"named Old NH16 Road, no NH16 ref tag; alignment to be confirmed in the field on 14 Dec",10.283,0.0,10.283,16.466783,80.613839,16.399201,80.550045,turn straight,9.455
+southbound,10,,NH16,True,False,NH16 ref,65.185,10.283,75.468,16.399201,80.550045,16.065325,80.140303,merge slight left,0.0

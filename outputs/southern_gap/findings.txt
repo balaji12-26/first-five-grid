@@ -1,0 +1,23 @@
+FIRST-FIVE GRID: SOUTHERN GAP (northbound km 0-14), from OSRM routes. Sites are unverified desk candidates.
+Routes analysed: 16 (S28, S26, F001, S17 to northbound sample points 0, 5, 10, 14).
+Distinct points where a route joined the northbound carriageway: 3; inside km 0-14: 2.
+Carriageway lines along km 0-14 are 14 to 42 m apart (median 32 m) at the 15 sample points.
+
+Crossings from the southbound to the northbound carriageway used by any route: 2; with the northbound join inside km 0-14: 1.
+  leaves southbound at (16.049962, 80.141857), km -1.72; joins northbound at (16.057636, 80.140878), km -0.87; 0.9 km via Chilakaluripeta Main Road > Service Road > unnamed; used by 4 route(s)
+  leaves southbound at (16.072861, 80.139769), km 0.83; joins northbound at (16.072581, 80.139433), km 0.8; 1.17 km via Service Road > unnamed MDR057 > unnamed; used by 6 route(s)
+Routes that started on the southbound side:
+  S28 (at km 11.95) to northbound point 0: drove 12.9 km on the southbound carriageway and crossed at km -1.72; route 15.37 km for 10.95 km in a straight line
+  S28 (at km 11.95) to northbound point 5: drove 10.95 km on the southbound carriageway and crossed at km 0.83; route 16.4 km for 6.32 km in a straight line
+  S28 (at km 11.95) to northbound point 10: drove 10.95 km on the southbound carriageway and crossed at km 0.83; route 21.39 km for 1.95 km in a straight line
+  S28 (at km 11.95) to northbound point 14: drove 10.95 km on the southbound carriageway and crossed at km 0.83; route 25.39 km for 2.02 km in a straight line
+  S26 (at km 15.36) to northbound point 0: drove 15.89 km on the southbound carriageway and crossed at km -1.72; route 18.78 km for 13.79 km in a straight line
+  S26 (at km 15.36) to northbound point 5: drove 13.94 km on the southbound carriageway and crossed at km 0.83; route 19.82 km for 9.44 km in a straight line
+  S26 (at km 15.36) to northbound point 10: drove 13.94 km on the southbound carriageway and crossed at km 0.83; route 24.8 km for 5.21 km in a straight line
+  S26 (at km 15.36) to northbound point 14: drove 13.94 km on the southbound carriageway and crossed at km 0.83; route 28.81 km for 1.37 km in a straight line
+Reading: OSRM returns the fastest route. A route that drives many km south before crossing means OSRM's graph offers a car no
+quicker crossing in between. So no crossing usable by OSRM's car routing lies between the crossing listed above and those origin sites.
+
+WHAT THIS DATA CANNOT TELL: it shows the joins and crossings these 16 fastest car routes used. It is not a list of
+every crossing mapped in OpenStreetMap (that needs the Overpass road query, which has not succeeded), and it says
+nothing about median openings, underpasses or service-road links that exist on the ground but are not mapped.

@@ -1,0 +1,4 @@
+census_id,time,latitude,longitude,type,name_on_signboard,side,on_main_road_or_service_road,open_when_passed,nearest_km_stone,matches_site_id,notes
+EXAMPLE-1,2000-01-01 00:00,0.0,0.0,fuel,EXAMPLE ONLY - NOT A REAL OBSERVATION,towards_vijayawada,service_road,yes,000,S05,EXAMPLE ROW - shows how a row that matches an existing site is filled in. Coordinates 0.0/0.0 are deliberately not a real place.
+EXAMPLE-2,2000-01-01 00:05,0.0,0.0,median_opening,,,,,000,,EXAMPLE ROW - a median opening needs only time and position. NOT A REAL OBSERVATION.
+EXAMPLE-3,2000-01-01 00:10,0.0,0.0,km_stone,EXAMPLE ONLY,towards_chilakaluripet,,,000,,EXAMPLE ROW - for a km stone put the number painted on it in nearest_km_stone. NOT A REAL OBSERVATION.

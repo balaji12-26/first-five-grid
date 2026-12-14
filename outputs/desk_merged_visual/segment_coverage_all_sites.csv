@@ -1,0 +1,10 @@
+scenario,T_min,main_sites,sample_points,covered_pct_all_points,covered_pct_NH16_ref_points,covered_pct_northbound,covered_pct_southbound
+car (ASSUMPTION: OSRM car time + 1 min delay),5.0,40,152,46.71,41.54,34.21,59.21
+car (ASSUMPTION: OSRM car time + 1 min delay),10.0,40,152,86.18,83.85,80.26,92.11
+car (ASSUMPTION: OSRM car time + 1 min delay),15.0,40,152,90.13,88.46,80.26,100.0
+two-wheeler (ASSUMPTION: 45 km/h + 3 min delay),5.0,40,152,9.21,6.92,7.89,10.53
+two-wheeler (ASSUMPTION: 45 km/h + 3 min delay),10.0,40,152,60.53,55.38,57.89,63.16
+two-wheeler (ASSUMPTION: 45 km/h + 3 min delay),15.0,40,152,82.24,79.23,78.95,85.53
+two-wheeler sensitivity (ASSUMPTION: 60 km/h + 2 min delay),5.0,40,152,32.24,26.15,25.0,39.47
+two-wheeler sensitivity (ASSUMPTION: 60 km/h + 2 min delay),10.0,40,152,79.61,76.15,76.32,82.89
+two-wheeler sensitivity (ASSUMPTION: 60 km/h + 2 min delay),15.0,40,152,86.18,83.85,80.26,92.11

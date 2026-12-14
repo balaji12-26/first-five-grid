@@ -1,0 +1,3 @@
+leaves_southbound_at_latitude,leaves_southbound_at_longitude,joins_northbound_at_latitude,joins_northbound_at_longitude,leaves_southbound_at_km,joins_northbound_at_km,connector_km,roads,routes_using_it,used_by,inside_km_0_to_14
+16.049962,80.141857,16.057636,80.140878,-1.72,-0.87,0.9,Chilakaluripeta Main Road > Service Road > unnamed,4,S28->NB0 | S26->NB0 | F001->NB0 | S17->NB0,False
+16.072861,80.139769,16.072581,80.139433,0.83,0.8,1.17,Service Road > unnamed MDR057 > unnamed,6,S28->NB5 | S28->NB10 | S28->NB14 | S26->NB5 | S26->NB10 | S26->NB14,True

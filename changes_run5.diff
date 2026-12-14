@@ -1,0 +1,212 @@
+--- a/corridor_osrm.py
++++ b/corridor_osrm.py
+@@ -17,6 +17,7 @@
+ import argparse
+ import json
+ import math
++import re
+ import time
+ from pathlib import Path
+ from typing import Any
+@@ -34,6 +35,13 @@
+ NORTH_END_PRIMARY_QUERY = "Kanaka Durga Varadhi, Vijayawada"
+ NORTH_END_FALLBACK_QUERY = "Benz Circle, Vijayawada"
+ CLIP_SOUTH_SITE, CLIP_NORTH_SITE = "S17", "S30"
++# Steps with no NH16 ref whose name matches this are ACCEPTED as part of the modelled stretch (team decision,
++# 13 Dec 2026): the northern ~10 km lacks an NH16 ref in OpenStreetMap and was accepted on the basis of the road
++# name, site positions and the tender's chainage range, pending field confirmation.
++ACCEPTED_UNREF_NAME_RE = re.compile(r"Old NH16 Road", re.IGNORECASE)
++ACCEPTED_FLAG = "named Old NH16 Road, no NH16 ref tag; alignment to be confirmed in the field on 14 Dec"
++ACCEPTANCE_STATEMENT = ("The northern ~10 km of the modelled stretch lacks an NH16 ref in OpenStreetMap. It was accepted on the basis of "
++                        "the road name, site positions and the tender's chainage range, pending field confirmation.")
+ NH16_CHECK_FROM_SITE = "S01"  # the Chinakakani candidate pin: the route must stay on NH16-ref steps from here to the S30 clip point
+ SAMPLE_SPACING_KM = 1.0
+ SAMPLE_SNAP_FLAG_M = 20.0
+@@ -117,7 +125,7 @@
+ def tag_samples(samples: pd.DataFrame, steps: pd.DataFrame) -> pd.DataFrame:
+     """Attach to every sample point the OSRM step (ref/name) it lies on, so off-NH16 points stay visible."""
+     out = samples.copy()
+-    refs, names, flags = [], [], []
++    refs, names, flags, acc = [], [], [], []
+     for r in out.itertuples():
+         st = steps[steps.direction.eq(r.direction)]
+         hit = st[(st.start_along_modelled_stretch_km <= r.distance_along_modelled_stretch_km + 1e-9)
+@@ -126,8 +134,11 @@
+         refs.append("" if h is None or pd.isna(h.step_ref) else str(h.step_ref))
+         names.append("" if h is None or pd.isna(h.step_name) else str(h.step_name))
+         flags.append(bool(h.ref_has_NH16_token) if h is not None else False)
++        acc.append(bool(h.accepted_by_name_no_NH16_ref) if h is not None and "accepted_by_name_no_NH16_ref" in steps.columns else False)
+     out["osrm_step_ref"], out["osrm_step_name"], out["on_NH16_ref_step"] = refs, names, flags
+-    out["warning"] = ["" if f else "NOT on an NH16-ref step: this part of the modelled stretch follows another road" for f in flags]
++    out["alignment_status"] = ["NH16 ref" if f else ("accepted by road name; no NH16 ref" if a else "other road") for f, a in zip(flags, acc)]
++    out["warning"] = ["" if f else (ACCEPTED_FLAG if a else "NOT on an NH16-ref step: this part of the modelled stretch follows another road")
++                      for f, a in zip(flags, acc)]
+     return out
+ 
+ 
+@@ -200,7 +211,9 @@
+ 
+     step_rows, sample_rows, offset_rows, geojsons, failures = [], [], [], {}, []
+     report = [f"FIRST-FIVE GRID: CORRIDOR ROUTE CHECK ({time.strftime('%Y-%m-%d %H:%M:%S')})", LABEL,
+-              f"Route ends: {SOUTH_END_QUERY!r} and {north_label!r}" + (f" via the {CLIP_NORTH_SITE} candidate pin" if via else ""), ""]
++              f"Route ends: {SOUTH_END_QUERY!r} and {north_label!r}" + (f" via the {CLIP_NORTH_SITE} candidate pin" if via else ""),
++              "", "ACCEPTANCE: " + ACCEPTANCE_STATEMENT,
++              f"Sample points on those steps are flagged: {ACCEPTED_FLAG!r}.", ""]
+     for direction, a, b, an, bn in (("northbound", south, north, SOUTH_END_QUERY, north_label), ("southbound", north, south, north_label, SOUTH_END_QUERY)):
+         chain = [a] + ([via] if via else []) + [b]
+         url = (f"{osrm_base.rstrip('/')}/route/v1/driving/{';'.join(lonlat(p) for p in chain)}"
+@@ -209,46 +222,70 @@
+         if payload.get("code") != "Ok" or not payload.get("routes"):
+             raise RuntimeError(f"OSRM route {direction}: code {payload.get('code')} {payload.get('message', '')}")
+         line, steps = route_to_line(payload["routes"][0])
+-        s_south, off_south = line.project(*site[CLIP_SOUTH_SITE])
+-        s_north, off_north = line.project(*site[CLIP_NORTH_SITE])
+-        s0, s1 = min(s_south, s_north), max(s_south, s_north)
+-        clip = line.clip(s0, s1)
+-        seg_len = np.diff(clip.cum)
+-        # Stretch that must be entirely on NH16-ref steps: from the Chinakakani pin to the S30 clip point.
++        s_south, _ = line.project(*site[CLIP_SOUTH_SITE])
++        s_north, _ = line.project(*site[CLIP_NORTH_SITE])
++        clip = line.clip(min(s_south, s_north), max(s_south, s_north))
++
++        def classify(k: int) -> tuple[str, str, bool, bool]:
++            ref, name = str(steps[k].get("ref", "") or ""), str(steps[k].get("name", "") or "")
++            on16 = R.is_nh16_ref(ref)
++            return ref, name, on16, (not on16) and bool(ACCEPTED_UNREF_NAME_RE.search(name))
++
++        def spans(c: Line) -> list[tuple[int, float, float, float]]:
++            seg_len = np.diff(c.cum)
++            res = []
++            for k in sorted(set(c.seg_step.tolist())):
++                idx = np.where(c.seg_step == k)[0]
++                res.append((k, float(c.cum[idx[0]]), float(c.cum[idx[-1] + 1]), float(seg_len[idx].sum())))
++            return res
++
++        # Drop end steps that are neither NH16-ref nor accepted by name (the Service Road steps and U-turn that come
++        # from forcing the route through the S30 pin). The stretch ends where the last on-corridor step ends.
++        sp = spans(clip)
++        keep = [x for x in sp if classify(x[0])[2] or classify(x[0])[3]]
++        trimmed = []
++        if keep and (keep[0][1] > 0 or keep[-1][2] < clip.length_m):
++            trimmed = [x for x in sp if x[2] <= keep[0][1] or x[1] >= keep[-1][2]]
++            clip = clip.clip(keep[0][1], keep[-1][2])
++        _, off_south = clip.project(*site[CLIP_SOUTH_SITE])
++        _, off_north = clip.project(*site[CLIP_NORTH_SITE])
++        # Stretch that must be entirely on NH16-ref or accepted steps: from the Chinakakani pin to the northern end.
+         c_a, _ = clip.project(*site[NH16_CHECK_FROM_SITE])
+         c_b, _ = clip.project(*site[CLIP_NORTH_SITE])
+         chk0, chk1 = min(c_a, c_b), max(c_a, c_b)
+         check_col = f"km_inside_{NH16_CHECK_FROM_SITE}_to_{CLIP_NORTH_SITE}_check_stretch"
+-        nh16_m, other_m, runs, dir_steps = 0.0, 0.0, [], []
+-        for k in sorted(set(clip.seg_step.tolist())):
+-            idx = np.where(clip.seg_step == k)[0]
+-            length = float(seg_len[idx].sum())
++        nh16_m, accepted_m, other_m, runs, dir_steps = 0.0, 0.0, 0.0, [], []
++        for k, st0, st1, length in spans(clip):
+             st = steps[k]
+-            ref, name = str(st.get("ref", "") or ""), str(st.get("name", "") or "")
+-            on16 = R.is_nh16_ref(ref)
++            ref, name, on16, accepted = classify(k)
+             nh16_m += length if on16 else 0.0
+-            other_m += 0.0 if on16 else length
+-            st0, st1 = float(clip.cum[idx[0]]), float(clip.cum[idx[-1] + 1])
++            accepted_m += length if accepted else 0.0
++            other_m += 0.0 if (on16 or accepted) else length
+             overlap = max(0.0, min(st1, chk1) - max(st0, chk0))
++            pa, pb = clip.point_at(st0), clip.point_at(st1)
+             row = {"direction": direction, "step_index": k, "step_name": name, "step_ref": ref, "ref_has_NH16_token": on16,
++                   "accepted_by_name_no_NH16_ref": accepted,
++                   "status": "NH16 ref" if on16 else (ACCEPTED_FLAG if accepted else "other road: no NH16 ref and not accepted"),
+                    "length_in_modelled_stretch_km": round(length / 1000, 3),
+                    "start_along_modelled_stretch_km": round(st0 / 1000, 3), "end_along_modelled_stretch_km": round(st1 / 1000, 3),
+-                   "start_latitude": round(float(clip.lat[idx[0]]), 6), "start_longitude": round(float(clip.lon[idx[0]]), 6),
+-                   "end_latitude": round(float(clip.lat[idx[-1] + 1]), 6), "end_longitude": round(float(clip.lon[idx[-1] + 1]), 6),
++                   "start_latitude": round(pa[0], 6), "start_longitude": round(pa[1], 6),
++                   "end_latitude": round(pb[0], 6), "end_longitude": round(pb[1], 6),
+                    "maneuver": f"{st.get('maneuver', {}).get('type', '')} {st.get('maneuver', {}).get('modifier', '')}".strip(),
+                    check_col: round(overlap / 1000, 3)}
+             step_rows.append(row); dir_steps.append(row)
+             if not on16:
++                lab = f"name={name or '-'} ref={ref or '-'}" + (" [ACCEPTED by name]" if accepted else " [other road]")
+                 if runs and runs[-1]["end_km"] == row["start_along_modelled_stretch_km"]:
+                     runs[-1].update(end_km=row["end_along_modelled_stretch_km"], end=(row["end_latitude"], row["end_longitude"]))
+-                    runs[-1]["labels"].append(f"name={name or '-'} ref={ref or '-'}")
++                    runs[-1]["labels"].append(lab)
+                 else:
+                     runs.append({"start_km": row["start_along_modelled_stretch_km"], "end_km": row["end_along_modelled_stretch_km"],
+                                  "start": (row["start_latitude"], row["start_longitude"]), "end": (row["end_latitude"], row["end_longitude"]),
+-                                 "labels": [f"name={name or '-'} ref={ref or '-'}"]})
++                                 "labels": [lab]})
+         in_check = [r for r in dir_steps if r[check_col] > 0]
+         check_on = sum(r[check_col] for r in in_check if r["ref_has_NH16_token"])
+-        check_off = sum(r[check_col] for r in in_check if not r["ref_has_NH16_token"])
++        check_acc = sum(r[check_col] for r in in_check if r["accepted_by_name_no_NH16_ref"])
++        check_off = sum(r[check_col] for r in in_check if not (r["ref_has_NH16_token"] or r["accepted_by_name_no_NH16_ref"]))
+         if check_off > 0:
+             failures.append((direction, in_check))
+         for r in sites.itertuples():
+@@ -261,7 +298,9 @@
+                  "clip_from": f"point on route nearest {CLIP_SOUTH_SITE if direction == 'northbound' else CLIP_NORTH_SITE}",
+                  "clip_to": f"point on route nearest {CLIP_NORTH_SITE if direction == 'northbound' else CLIP_SOUTH_SITE}",
+                  f"{CLIP_SOUTH_SITE}_pin_offset_from_route_m": round(off_south, 1), f"{CLIP_NORTH_SITE}_pin_offset_from_route_m": round(off_north, 1),
+-                 "km_on_NH16_ref_steps": round(nh16_m / 1000, 3), "km_on_other_steps": round(other_m / 1000, 3),
++                 "km_on_NH16_ref_steps": round(nh16_m / 1000, 3), "km_accepted_by_name_no_NH16_ref": round(accepted_m / 1000, 3),
++                 "km_on_other_steps": round(other_m / 1000, 3), "acceptance_statement": ACCEPTANCE_STATEMENT,
++                 "end_steps_dropped": "; ".join(f"{classify(x[0])[1] or '-'} {x[3] / 1000:.2f} km" for x in trimmed),
+                  "source": f"{osrm_base} OSRM driving profile; OpenStreetMap data (c) OpenStreetMap contributors, ODbL",
+                  "generated_local": time.strftime("%Y-%m-%d %H:%M:%S")}
+         geojsons[direction] = {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": props, "geometry": {
+@@ -274,16 +313,17 @@
+                                 "note": "interpolated on the OSRM route geometry; modelled stretch, not official chainage; not a crash location"})
+         main_road = sorted({r["step_name"] for r in dir_steps if "main road" in r["step_name"].lower()})
+         report += [f"{direction.upper()} ({an} to {bn})",
+-                   f"  full OSRM route: {line.length_m / 1000:.2f} km; modelled stretch between points nearest {CLIP_SOUTH_SITE} and {CLIP_NORTH_SITE}: {clip.length_m / 1000:.2f} km",
+-                   f"  pin offsets from this route: {CLIP_SOUTH_SITE} {off_south:.0f} m, {CLIP_NORTH_SITE} {off_north:.0f} m",
+-                   f"  length on steps whose ref has an NH16 token: {nh16_m / 1000:.2f} km; on other steps: {other_m / 1000:.2f} km",
+-                   f"  {NH16_CHECK_FROM_SITE} (Chinakakani) to {CLIP_NORTH_SITE} clip point, {(chk1 - chk0) / 1000:.2f} km: {check_on:.2f} km on NH16-ref steps, {check_off:.2f} km not -> {'PASS' if check_off == 0 else 'FAIL'}",
++                   f"  full OSRM route: {line.length_m / 1000:.2f} km; final modelled stretch (clipped at the point nearest {CLIP_SOUTH_SITE}, and at the point nearest {CLIP_NORTH_SITE} less any dropped end steps): {clip.length_m / 1000:.2f} km",
++                   f"  pin offsets from the final stretch: {CLIP_SOUTH_SITE} {off_south:.0f} m, {CLIP_NORTH_SITE} {off_north:.0f} m",
++                   f"  length on steps whose ref has an NH16 token: {nh16_m / 1000:.2f} km; accepted by road name with no NH16 ref: {accepted_m / 1000:.2f} km; on other steps: {other_m / 1000:.2f} km",
++                   "  end steps dropped (not NH16-ref, not accepted): " + ("; ".join(f"step {x[0]} name={classify(x[0])[1] or '-'} {x[3] / 1000:.2f} km" for x in trimmed) if trimmed else "none"),
++                   f"  {NH16_CHECK_FROM_SITE} (Chinakakani) to the northern end, {(chk1 - chk0) / 1000:.2f} km: {check_on:.2f} km on NH16-ref steps, {check_acc:.2f} km accepted by name, {check_off:.2f} km on other roads -> {'PASS' if check_off == 0 else 'FAIL'}",
+                    f"  steps named '...Main Road...' inside the stretch: {', '.join(main_road) if main_road else 'none'}"]
+         if town_pin:
+             _, d_town = clip.project(*town_pin)
+             report.append(f"  nearest approach to the Chilakaluripet town-centre reference pin (D06 proxy, read only): {d_town:.0f} m")
+         if runs:
+-            report.append("  STRETCHES NOT ON AN NH16-REF STEP:")
++            report.append("  STRETCHES NOT ON AN NH16-REF STEP (accepted-by-name steps are marked):")
+             for r in runs:
+                 report.append(f"    km {r['start_km']:.2f}-{r['end_km']:.2f} ({r['end_km'] - r['start_km']:.2f} km) from {r['start']} to {r['end']}: {' | '.join(dict.fromkeys(r['labels']))}")
+         else:
+@@ -349,6 +389,7 @@
+                               "on_NH16_ref_step": getattr(p, "on_NH16_ref_step", ""),
+                               "latitude": p.latitude, "longitude": p.longitude, "snapped_latitude": wp["location"][1], "snapped_longitude": wp["location"][0],
+                               "snap_distance_m": sd, "snapped_road_name": wp.get("name", ""),
++              "alignment_status": getattr(p, "alignment_status", ""),
+                               "snap_flag": f"CHECK: snapped more than {SAMPLE_SNAP_FLAG_M:g} m" if sd is None or float(sd) > SAMPLE_SNAP_FLAG_M else ""})
+                 for i, sr in enumerate(sites.itertuples()):
+                     sec, m = dur[i][j], dist[i][j]
+--- a/README.md
++++ b/README.md
+@@ -104,8 +104,10 @@
+ python segment_coverage.py         # reads saved files only; no network calls
+ ```
+ 
+-`build` geocodes Ongole as the southern end and "Kanaka Durga Varadhi, Vijayawada" as the northern end (only if Nominatim returns a bridge or road feature; otherwise "Benz Circle, Vijayawada" with the S30 pin as a waypoint), requests one OSRM route in each direction, stops without replacing the corridor files if the route leaves NH16-ref steps between the Chinakakani pin (S01) and the S30 clip point, clips each between the points nearest candidate pins S17 and S30, and samples a point every 1 km. Outputs: `corridor_northbound.geojson`, `corridor_southbound.geojson`, `corridor_sample_points.csv`, `corridor_step_audit.csv`, `corridor_route_check.txt`, `corridor_endpoints_geocoded.csv`, `corridor_site_offsets.csv`. `matrix` writes `corridor_travel_time_matrix_osrm.csv` and `corridor_sample_snap_audit.csv`. `segment_coverage.py` writes `segment_coverage_all_sites.csv`, `segment_coverage_by_posts.csv` and `segment_uncovered_stretches.csv`.
++`build` geocodes Ongole as the southern end and "Kanaka Durga Varadhi, Vijayawada" as the northern end (only if Nominatim returns a bridge or road feature; otherwise "Benz Circle, Vijayawada" with the S30 pin as a waypoint), requests one OSRM route in each direction, stops without replacing the corridor files if the route uses any road other than NH16-ref steps or the accepted Old NH16 Road steps between the Chinakakani pin (S01) and the northern end, clips each between the points nearest candidate pins S17 and S30, and samples a point every 1 km. Outputs: `corridor_northbound.geojson`, `corridor_southbound.geojson`, `corridor_sample_points.csv`, `corridor_step_audit.csv`, `corridor_route_check.txt`, `corridor_endpoints_geocoded.csv`, `corridor_site_offsets.csv`. `matrix` writes `corridor_travel_time_matrix_osrm.csv` and `corridor_sample_snap_audit.csv`. `segment_coverage.py` writes `segment_coverage_all_sites.csv`, `segment_coverage_by_posts.csv` and `segment_uncovered_stretches.csv`.
+ 
++**The northern ~10 km of the modelled stretch lacks an NH16 ref in OpenStreetMap.** It runs on the road named "Vijayawada - Mangalagiri Road - Old NH16 Road" and was accepted on the basis of the road name, site positions and the tender's chainage range, pending field confirmation. Sample points on it are flagged "named Old NH16 Road, no NH16 ref tag; alignment to be confirmed in the field on 14 Dec". The Service Road steps and U-turn produced by routing through the S30 pin are dropped, so the stretch ends where the Old NH16 Road step ends.
++
+ The clipped line is a **modelled stretch**, not official chainage. Check `corridor_route_check.txt` before using it: wherever the route leaves NH16, the sample points are flagged `on_NH16_ref_step = False`, and coverage is reported both for all points and for NH16-ref points only. All scenario times are assumptions (including the 60 km/h two-wheeler sensitivity column), the sites are unverified mapped candidates, and the figures are modelled reachability of points on a line, not crash coverage or response performance. No request is retried; any server rejection stops the run.
+ 
+ ## The current data situation
+--- a/candidate_sites.csv
++++ b/candidate_sites.csv
+@@ -13,5 +13,5 @@
+ S02,HPCL Kalyani Filling Station (Chinakakani),fuel,16.41431907,80.56009607,https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-m-s-kalyani-filling-station-petrol-pump-chinakakani-guntur-404934/Contact-Us,brand_locator,4.3,421.1,424.7,unresolved; GT Road listed,Open 24 Hours,medium,,unique,not verified,sensitivity_only,Carriageway side and legal access unverified; OSRM snap 2026-12-13: pin snapped to Mangalagiri Main Road (not NH-16 or its service road by name) - moved to sensitivity_only
+ S25,HPCL Venkatakanakadurgavinay Filling Station (Mangalagiri),fuel,16.42825402,80.57528771,https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-venkatakanakadurgavinay-filling-station-petrol-pump-mangalagiri-guntur-406324/Map,brand_locator,6.5,423.3,426.9,unresolved,Open 24 Hours,medium,,unique,not verified,main,Verify highway frontage
+ S03,IndianOil Reliance Petroleums (Mangalagiri),fuel,16.432488,80.582667,https://locator.iocl.com/indianoil-reliance-petroleums-petrol-pump-mangalagiri-guntur-230055/Contact-Us,brand_locator,7.5,424.3,427.9,unresolved,not rechecked,medium,,unique,not verified,main,Verify exact entrance and hours
+-S29,HPCL Gopu Filling Station (Tadepalli),fuel,16.48002985,80.61729658,https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-gopu-filling-station-petrol-pump-tadepalli-guntur-390519/Home,brand_locator,14.0,430.8,434.4,unresolved,not shown,medium,G2,~90 m from S30,not verified,sensitivity_only,Near corridor end; high proximity to S30; OSRM snap 2026-12-13: pin snapped to Vijayawada - Mangalagiri Road -  Old NH16 Road (not NH-16 or its service road by name) - moved to sensitivity_only
++S29,HPCL Gopu Filling Station (Tadepalli),fuel,16.48002985,80.61729658,https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-gopu-filling-station-petrol-pump-tadepalli-guntur-390519/Home,brand_locator,14.0,430.8,434.4,unresolved,not shown,medium,G2,~90 m from S30,not verified,main,"snapped to Vijayawada - Mangalagiri Road - Old NH16 Road, now treated as the modelled stretch; within ~90 m of S30; field check pending"
+ S30,IndianOil Lucky Enterprises (Tadepalli),fuel,16.48016,80.61812,https://locator.iocl.com/indianoil-lucky-enterprises-petrol-pump-tadepalli-guntur-277241/Map,brand_locator,14.1,430.9,434.5,service road listed,Open 24 Hours,medium,G2,~90 m from S29,not verified,main,Near corridor end; high proximity to S29

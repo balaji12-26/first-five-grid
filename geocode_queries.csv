@@ -1,0 +1,8 @@
+incident_id,query_id,query,why
+D02,D02-a,"Ganapavaram, Nadendla Mandal, Palnadu District, Andhra Pradesh, India","Settlement reference only; check the NH-16 bypass and incident description before selecting a road pin"
+D02,D02-b,"Chilakaluripet bypass near Ganapavaram, NH-16, Andhra Pradesh, India","Try to locate the reported bypass segment rather than the village centroid"
+D03,D03-a,"Ankireddypalem Y Junction, Guntur, Andhra Pradesh, India","Independent reference to replace the candidate-site coordinate currently used for D03"
+D04,D04-a,"Boyapalem, Yadlapadu Mandal, Palnadu District, Andhra Pradesh, India","Settlement reference only; check the actual NH-16 crash location"
+D04,D04-b,"NH-16 near Boyapalem, Yadlapadu Mandal, Andhra Pradesh, India","Try to locate the reported highway segment"
+D06,D06-a,"Chilakaluripet bypass, NH-16, Andhra Pradesh, India","Avoid town-centre proxy; the report describes a bypass/highway crash"
+D06,D06-b,"NH-16 bypass near Ganapavaram, Chilakaluripet, Andhra Pradesh, India","Alternate query for the reported crash area; must be checked against article text and map"

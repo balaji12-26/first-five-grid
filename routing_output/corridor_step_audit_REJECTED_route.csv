@@ -1,0 +1,12 @@
+direction,step_index,step_name,step_ref,ref_has_NH16_token,length_in_modelled_stretch_km,start_along_modelled_stretch_km,end_along_modelled_stretch_km,start_latitude,start_longitude,end_latitude,end_longitude,maneuver,km_inside_S01_to_S30_check_stretch
+northbound,7,,NH16,True,64.892,0.0,64.892,16.06539,80.140102,16.397368,80.547747,merge slight right,0.0
+northbound,8,,,False,0.371,64.892,65.264,16.397368,80.547747,16.399835,80.550042,turn slight left,0.0
+northbound,9,Vijayawada - Mangalagiri Road -  Old NH16 Road,,False,0.152,65.264,65.416,16.399835,80.550042,16.40091,80.550927,fork slight right,0.0
+northbound,10,Vijayawada - Mangalagiri Road -  Old NH16 Road,,False,9.996,65.416,75.412,16.40091,80.550927,16.466255,80.613469,continue straight,9.379
+northbound,11,Service Road,,False,2.024,75.412,77.436,16.466255,80.613469,16.483601,80.618848,turn slight left,2.024
+northbound,12,Service Road,,False,0.434,77.436,77.87,16.483601,80.618848,16.480213,80.617916,continue uturn,0.434
+southbound,5,Service Road,,False,0.0,0.0,0.0,16.480213,80.617916,16.480213,80.617916,turn straight,0.0
+southbound,7,Service Road,,False,1.302,0.0,1.302,16.480213,80.617916,16.468927,80.614676,depart left,1.302
+southbound,8,Service Road,,False,0.255,1.302,1.557,16.468927,80.614676,16.466783,80.613839,fork slight right,0.255
+southbound,9,Vijayawada - Mangalagiri Road -  Old NH16 Road,,False,10.283,1.557,11.839,16.466783,80.613839,16.399201,80.550045,turn straight,9.455
+southbound,10,,NH16,True,65.185,11.839,77.025,16.399201,80.550045,16.065325,80.140303,merge slight left,0.0

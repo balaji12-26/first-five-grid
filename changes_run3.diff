@@ -1,0 +1,550 @@
+--- a/README.md
++++ b/README.md
+@@ -23,7 +23,7 @@
+ 
+ ## 1. Install
+ 
+-**Python 3.10 or newer is required.** The macOS system Python 3.9 (LibreSSL 2.8.3, no TLS 1.3) cannot complete the TLS handshake with the public OSRM server. Note that the exact versions pinned in `requirements.txt` (numpy 2.5.5, pandas 3.1.2) themselves need **Python 3.12 or newer**; on Python 3.10 or 3.11, pip will refuse those pins and older compatible releases would have to be pinned instead. The kit was last run on Python 3.12.16.
++**Python 3.12 or newer is required** (the versions pinned in `requirements.txt` need it; the kit was last run on Python 3.12.16). The macOS system Python 3.9 will not work: it cannot complete the TLS handshake with the public OSRM server.
+ 
+ ```bash
+ cd First-Five_Grid_OSM_Routing_Kit
+@@ -65,8 +65,10 @@
+ - `osm_facilities_near_nh16.csv`: facilities within 500 m of the OSM centreline (ways whose ref has the token NH16, plus flagged trunk/motorway gap-fill ways).
+ - `nh16_centreline_gaps.csv`: every centreline gap longer than 1 km and the trunk/motorway ways used to fill it. Gap-fill ways are not confirmed as NH-16.
+ - `candidate_site_centreline_check.csv`: each candidate pin's distance to the centreline and to the service road beside it.
+-- `raw/`: every API response, timestamped. Phone-number tags are removed before saving and are never written to any output file.
++- `raw/`: every API response, timestamped.
+ 
++**Phone tags are stripped from saved raw responses.** Any key containing phone, mobile, whatsapp, fax or telephone is deleted before a response is written to `routing_output/raw/`, and no phone number is written to any CSV. Each saved file records how many such fields were removed; the response is otherwise unmodified.
++
+ The axis filter is a convenience for triage, not proof that a facility fronts NH-16. Inspect names, pins, one-way/service-road access and road geometry manually. OSM can omit facilities or have outdated tags. Attribution: © OpenStreetMap contributors, ODbL.
+ 
+ ## 5. Build the OSRM road-routing matrix
+@@ -94,6 +96,18 @@
+ 
+ Inspect `routing_snap_audit.csv` before trusting the matrix. Investigate snap distances over 150 m, empty road names, wrong carriageways, service-road connections and endpoints that may have snapped to the wrong road. OSRM follows its mapped routing graph; it does not know whether an apparent road connection is correct if OSM data is wrong.
+ 
++## 6. Corridor geometry and segment coverage from OSRM (used while Overpass is unavailable)
++
++```bash
++python corridor_osrm.py build      # 2 Nominatim + 2 OSRM route requests
++python corridor_osrm.py matrix     # OSRM tables, under 100 coordinates per request, 1 s pause
++python segment_coverage.py         # reads saved files only; no network calls
++```
++
++`build` geocodes Ongole and Vijayawada, requests one OSRM route in each direction, clips each between the points nearest candidate pins S17 and S30, and samples a point every 1 km. Outputs: `corridor_northbound.geojson`, `corridor_southbound.geojson`, `corridor_sample_points.csv`, `corridor_step_audit.csv`, `corridor_route_check.txt`, `corridor_endpoints_geocoded.csv`. `matrix` writes `corridor_travel_time_matrix_osrm.csv` and `corridor_sample_snap_audit.csv`. `segment_coverage.py` writes `segment_coverage_all_sites.csv`, `segment_coverage_by_posts.csv` and `segment_uncovered_stretches.csv`.
++
++The clipped line is a **modelled stretch**, not official chainage. Check `corridor_route_check.txt` before using it: wherever the route leaves NH16, the sample points are flagged `on_NH16_ref_step = False`, and coverage is reported both for all points and for NH16-ref points only. Both scenario times are assumptions, the sites are unverified mapped candidates, and the figures are modelled reachability of points on a line, not crash coverage or response performance. No request is retried; any server rejection stops the run.
++
+ ## The current data situation
+ 
+ The supplied main demand file has six news-derived incidents. D02 and D04 have no source coordinates. D01 is a settlement reference pin; D03 shares a candidate-site coordinate; D05 may be off the target NH-16 alignment; D06 is currently a town-centre reference for a bypass crash. Thus the first run will intentionally be partial or proxy-based. Route matrices for these pins are useful for identifying road-network issues, not for a headline result.
+--- /dev/null
++++ b/corridor_osrm.py
+@@ -0,0 +1,315 @@
++#!/usr/bin/env python3
++"""First-Five Grid: corridor geometry and corridor travel-time matrix from the public OSRM server.
++
++Used because Overpass was unavailable. Two commands:
++
++  build   Geocode Ongole and Vijayawada (Nominatim, one request each), request one OSRM route in each
++          direction with full geometry and steps, audit the step refs/names, clip each route between the
++          points nearest candidate pins S17 and S30, and sample a point every 1 km.
++  matrix  OSRM table from every main candidate site to every sample point (under 100 coordinates per
++          request, 1 s pause between requests).
++
++The clipped line is a MODELLED STRETCH taken from OSRM's OpenStreetMap-based route. It is not official
++NHAI chainage. No request is retried: any failure or server rejection stops the run.
++Candidate sites are unverified mapped candidates, not verified responder posts.
++"""
++from __future__ import annotations
++import argparse
++import json
++import math
++import time
++from pathlib import Path
++from typing import Any
++
++import numpy as np
++import pandas as pd
++
++import run_osm_routing as R
++
++LABEL = ("MODELLED STRETCH: OSRM route geometry clipped between the points nearest candidate pins S17 and S30. "
++         "NOT official NHAI chainage.")
++ENDPOINT_QUERIES = [("Ongole", "Ongole, Andhra Pradesh"), ("Vijayawada", "Vijayawada, Andhra Pradesh")]
++DIRECTIONS = [("northbound", "Ongole", "Vijayawada"), ("southbound", "Vijayawada", "Ongole")]
++CLIP_SOUTH_SITE, CLIP_NORTH_SITE = "S17", "S30"
++SAMPLE_SPACING_KM = 1.0
++SAMPLE_SNAP_FLAG_M = 20.0
++MAX_COORDS_PER_REQUEST = 99  # keep every table request under 100 coordinates
++PAUSE_S = 1.0
++SITE_STATUS = "unverified mapped candidate; not a verified responder post"
++
++
++def get_json(s: Any, url: str, outdir: Path, service: str, label: str, params: dict[str, Any] | None = None) -> Any:
++    """One request, no retry. Saves the raw response, stops on a rejection or any HTTP error."""
++    resp = s.get(url, params=params, timeout=120)
++    R.save_raw_response(outdir, service, label, resp)
++    R.stop_if_rejected(resp, service)
++    resp.raise_for_status()
++    return resp.json()
++
++
++def haversine_m(lat1: Any, lon1: Any, lat2: Any, lon2: Any) -> Any:
++    p1, p2 = np.radians(lat1), np.radians(lat2)
++    a = np.sin((p2 - p1) / 2) ** 2 + np.cos(p1) * np.cos(p2) * np.sin(np.radians(np.asarray(lon2) - np.asarray(lon1)) / 2) ** 2
++    return 2 * 6371000.0 * np.arcsin(np.sqrt(a))
++
++
++class Line:
++    """Polyline (lat, lon) with cumulative distance and one step index per segment."""
++
++    def __init__(self, lat: np.ndarray, lon: np.ndarray, seg_step: np.ndarray):
++        self.lat, self.lon, self.seg_step = np.asarray(lat, float), np.asarray(lon, float), np.asarray(seg_step, int)
++        seg = haversine_m(self.lat[:-1], self.lon[:-1], self.lat[1:], self.lon[1:])
++        self.cum = np.concatenate([[0.0], np.cumsum(seg)])
++
++    @property
++    def length_m(self) -> float:
++        return float(self.cum[-1])
++
++    def project(self, lat: float, lon: float) -> tuple[float, float]:
++        """Nearest point on the line: (distance along the line in m, offset from the line in m)."""
++        lat0, lon0 = float(self.lat.mean()), float(self.lon.mean())
++        k = math.cos(math.radians(lat0)) * 6371000.0
++        x, y = np.radians(self.lon - lon0) * k, np.radians(self.lat - lat0) * 6371000.0
++        px, py = math.radians(lon - lon0) * k, math.radians(lat - lat0) * 6371000.0
++        ax, ay, dx, dy = x[:-1], y[:-1], x[1:] - x[:-1], y[1:] - y[:-1]
++        den = dx * dx + dy * dy
++        t = np.clip(((px - ax) * dx + (py - ay) * dy) / np.where(den == 0, 1.0, den), 0.0, 1.0)
++        d = np.hypot(px - (ax + t * dx), py - (ay + t * dy))
++        i = int(np.argmin(d))
++        return float(self.cum[i] + t[i] * (self.cum[i + 1] - self.cum[i])), float(d[i])
++
++    def point_at(self, s: float) -> tuple[float, float]:
++        s = min(max(s, 0.0), self.length_m)
++        i = int(min(np.searchsorted(self.cum, s, side="right") - 1, len(self.cum) - 2))
++        span = self.cum[i + 1] - self.cum[i]
++        t = 0.0 if span == 0 else (s - self.cum[i]) / span
++        return float(self.lat[i] + t * (self.lat[i + 1] - self.lat[i])), float(self.lon[i] + t * (self.lon[i + 1] - self.lon[i]))
++
++    def clip(self, s0: float, s1: float) -> "Line":
++        i0 = int(min(np.searchsorted(self.cum, s0, side="right") - 1, len(self.cum) - 2))
++        i1 = int(min(np.searchsorted(self.cum, s1, side="left"), len(self.cum) - 1))
++        a, b = self.point_at(s0), self.point_at(s1)
++        lat = np.concatenate([[a[0]], self.lat[i0 + 1:i1], [b[0]]])
++        lon = np.concatenate([[a[1]], self.lon[i0 + 1:i1], [b[1]]])
++        return Line(lat, lon, self.seg_step[i0:i1])
++
++
++def route_to_line(route: dict[str, Any]) -> tuple[Line, list[dict[str, Any]]]:
++    """Concatenate step geometries so every segment knows which step (ref/name) it belongs to."""
++    lat, lon, seg_step, steps = [], [], [], []
++    for leg in route.get("legs", []):
++        for st in leg.get("steps", []):
++            k = len(steps)
++            steps.append(st)
++            for c in st.get("geometry", {}).get("coordinates", []):
++                if lat and lat[-1] == c[1] and lon[-1] == c[0]:
++                    continue
++                if lat:
++                    seg_step.append(k)
++                lat.append(c[1]); lon.append(c[0])
++    return Line(np.array(lat), np.array(lon), np.array(seg_step)), steps
++
++
++def tag_samples(samples: pd.DataFrame, steps: pd.DataFrame) -> pd.DataFrame:
++    """Attach to every sample point the OSRM step (ref/name) it lies on, so off-NH16 points stay visible."""
++    out = samples.copy()
++    refs, names, flags = [], [], []
++    for r in out.itertuples():
++        st = steps[steps.direction.eq(r.direction)]
++        hit = st[(st.start_along_modelled_stretch_km <= r.distance_along_modelled_stretch_km + 1e-9)
++                 & (st.end_along_modelled_stretch_km >= r.distance_along_modelled_stretch_km - 1e-9)]
++        h = hit.iloc[-1] if len(hit) else None
++        refs.append("" if h is None or pd.isna(h.step_ref) else str(h.step_ref))
++        names.append("" if h is None or pd.isna(h.step_name) else str(h.step_name))
++        flags.append(bool(h.ref_has_NH16_token) if h is not None else False)
++    out["osrm_step_ref"], out["osrm_step_name"], out["on_NH16_ref_step"] = refs, names, flags
++    out["warning"] = ["" if f else "NOT on an NH16-ref step: this part of the modelled stretch follows another road" for f in flags]
++    return out
++
++
++def build(data_dir: Path, out: Path, osrm_base: str) -> None:
++    out.mkdir(parents=True, exist_ok=True)
++    sites = pd.read_csv(data_dir / "candidate_sites.csv")
++    sites["site_id"] = sites.site_id.astype(str)
++    site = {r.site_id: (float(r.latitude), float(r.longitude)) for r in sites.itertuples()}
++    for sid in (CLIP_SOUTH_SITE, CLIP_NORTH_SITE):
++        if sid not in site:
++            raise ValueError(f"candidate_sites.csv has no {sid}; it is needed to clip the corridor")
++    # Read-only reference pins used only to check bypass versus old town road. Nothing here is modified.
++    demand = pd.read_csv(data_dir / "crash_demand_main.csv")
++    d06 = demand[demand.incident_id.astype(str).eq("D06")]
++    town_pin = (float(d06.latitude.iloc[0]), float(d06.longitude.iloc[0])) if len(d06) and R.valid_coord(d06.latitude.iloc[0], d06.longitude.iloc[0]) else None
++
++    s = R.session()
++    ends: dict[str, tuple[float, float]] = {}
++    end_rows = []
++    for name, query in ENDPOINT_QUERIES:
++        res = get_json(s, "https://nominatim.openstreetmap.org/search", out, "nominatim", f"corridor_endpoint_{name}",
++                       params={"q": query, "format": "jsonv2", "limit": 1, "countrycodes": "in"})
++        if not isinstance(res, list) or not res:
++            raise RuntimeError(f"Nominatim returned no result for {query!r}; cannot build the corridor")
++        ends[name] = (float(res[0]["lat"]), float(res[0]["lon"]))
++        end_rows.append({"endpoint": name, "query": query, "display_name": res[0].get("display_name", ""),
++                         "latitude": ends[name][0], "longitude": ends[name][1], "category": res[0].get("category", ""),
++                         "type": res[0].get("type", ""), "osm_type": res[0].get("osm_type", ""), "osm_id": res[0].get("osm_id", ""),
++                         "use": "route endpoint only (place reference point returned by Nominatim); not a crash or site coordinate"})
++        print(f"Nominatim {query!r} -> {end_rows[-1]['display_name']} ({ends[name][0]:.5f}, {ends[name][1]:.5f})")
++        time.sleep(1.1)
++    pd.DataFrame(end_rows).to_csv(out / "corridor_endpoints_geocoded.csv", index=False)
++
++    step_rows, sample_rows, report = [], [], [f"FIRST-FIVE GRID: CORRIDOR ROUTE CHECK ({time.strftime('%Y-%m-%d %H:%M:%S')})", LABEL, ""]
++    for direction, a, b in DIRECTIONS:
++        url = (f"{osrm_base.rstrip('/')}/route/v1/driving/{ends[a][1]:.6f},{ends[a][0]:.6f};{ends[b][1]:.6f},{ends[b][0]:.6f}"
++               "?overview=full&geometries=geojson&steps=true")
++        payload = get_json(s, url, out, "osrm", f"corridor_route_{direction}")
++        if payload.get("code") != "Ok" or not payload.get("routes"):
++            raise RuntimeError(f"OSRM route {direction}: code {payload.get('code')} {payload.get('message', '')}")
++        route = payload["routes"][0]
++        line, steps = route_to_line(route)
++        s_south, off_south = line.project(*site[CLIP_SOUTH_SITE])
++        s_north, off_north = line.project(*site[CLIP_NORTH_SITE])
++        s0, s1 = min(s_south, s_north), max(s_south, s_north)
++        clip = line.clip(s0, s1)
++        seg_len = np.diff(clip.cum)
++        # Per-step audit inside the clipped stretch.
++        nh16_m, other_m, runs = 0.0, 0.0, []
++        for k in sorted(set(clip.seg_step.tolist())):
++            idx = np.where(clip.seg_step == k)[0]
++            length = float(seg_len[idx].sum())
++            st = steps[k]
++            ref, name = str(st.get("ref", "") or ""), str(st.get("name", "") or "")
++            on16 = R.is_nh16_ref(ref)
++            nh16_m += length if on16 else 0.0
++            other_m += 0.0 if on16 else length
++            row = {"direction": direction, "step_index": k, "step_name": name, "step_ref": ref, "ref_has_NH16_token": on16,
++                   "length_in_modelled_stretch_km": round(length / 1000, 3),
++                   "start_along_modelled_stretch_km": round(float(clip.cum[idx[0]]) / 1000, 3),
++                   "end_along_modelled_stretch_km": round(float(clip.cum[idx[-1] + 1]) / 1000, 3),
++                   "start_latitude": round(float(clip.lat[idx[0]]), 6), "start_longitude": round(float(clip.lon[idx[0]]), 6),
++                   "end_latitude": round(float(clip.lat[idx[-1] + 1]), 6), "end_longitude": round(float(clip.lon[idx[-1] + 1]), 6),
++                   "maneuver": f"{st.get('maneuver', {}).get('type', '')} {st.get('maneuver', {}).get('modifier', '')}".strip()}
++            step_rows.append(row)
++            if not on16:
++                if runs and runs[-1]["end_km"] == row["start_along_modelled_stretch_km"]:
++                    runs[-1].update(end_km=row["end_along_modelled_stretch_km"], end=(row["end_latitude"], row["end_longitude"]))
++                    runs[-1]["labels"].append(f"name={name or '-'} ref={ref or '-'}")
++                else:
++                    runs.append({"start_km": row["start_along_modelled_stretch_km"], "end_km": row["end_along_modelled_stretch_km"],
++                                 "start": (row["start_latitude"], row["start_longitude"]), "end": (row["end_latitude"], row["end_longitude"]),
++                                 "labels": [f"name={name or '-'} ref={ref or '-'}"]})
++        props = {"direction": direction, "label": LABEL, "route": f"{a} to {b}", "modelled_stretch_length_km": round(clip.length_m / 1000, 3),
++                 "full_route_length_km": round(line.length_m / 1000, 3),
++                 "clip_from": f"point on route nearest {CLIP_SOUTH_SITE if direction == 'northbound' else CLIP_NORTH_SITE}",
++                 "clip_to": f"point on route nearest {CLIP_NORTH_SITE if direction == 'northbound' else CLIP_SOUTH_SITE}",
++                 f"{CLIP_SOUTH_SITE}_pin_offset_from_route_m": round(off_south, 1), f"{CLIP_NORTH_SITE}_pin_offset_from_route_m": round(off_north, 1),
++                 "source": f"{osrm_base} OSRM driving profile; OpenStreetMap data (c) OpenStreetMap contributors, ODbL",
++                 "generated_local": time.strftime("%Y-%m-%d %H:%M:%S")}
++        gj = {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": props, "geometry": {
++            "type": "LineString", "coordinates": [[round(float(x), 6), round(float(y), 6)] for x, y in zip(clip.lon, clip.lat)]}}]}
++        (out / f"corridor_{direction}.geojson").write_text(json.dumps(gj, ensure_ascii=False), encoding="utf-8")
++        n = int(math.floor(clip.length_m / (SAMPLE_SPACING_KM * 1000)))
++        for q in range(n + 1):
++            lat, lon = clip.point_at(q * SAMPLE_SPACING_KM * 1000)
++            sample_rows.append({"direction": direction, "sequence": q, "distance_along_modelled_stretch_km": round(q * SAMPLE_SPACING_KM, 3),
++                                "latitude": round(lat, 6), "longitude": round(lon, 6),
++                                "note": "interpolated on the OSRM route geometry; modelled stretch, not official chainage; not a crash location"})
++        main_road = sorted({r["step_name"] for r in step_rows if r["direction"] == direction and "main road" in r["step_name"].lower()})
++        report += [f"{direction.upper()} ({a} to {b})",
++                   f"  full OSRM route: {line.length_m / 1000:.2f} km; modelled stretch between points nearest {CLIP_SOUTH_SITE} and {CLIP_NORTH_SITE}: {clip.length_m / 1000:.2f} km",
++                   f"  pin offsets from this route: {CLIP_SOUTH_SITE} {off_south:.0f} m, {CLIP_NORTH_SITE} {off_north:.0f} m",
++                   f"  length on steps whose ref has an NH16 token: {nh16_m / 1000:.2f} km; on other steps: {other_m / 1000:.2f} km",
++                   f"  steps named '...Main Road...' inside the stretch: {', '.join(main_road) if main_road else 'none'}"]
++        if town_pin:
++            _, d_town = clip.project(*town_pin)
++            report.append(f"  nearest approach to the Chilakaluripet town-centre reference pin (D06 proxy, read only): {d_town:.0f} m")
++        if runs:
++            report.append("  STRETCHES NOT ON AN NH16-REF STEP:")
++            for r in runs:
++                report.append(f"    km {r['start_km']:.2f}-{r['end_km']:.2f} ({r['end_km'] - r['start_km']:.2f} km) from {r['start']} to {r['end']}: {' | '.join(dict.fromkeys(r['labels']))}")
++        else:
++            report.append("  every step inside the stretch has an NH16 ref token")
++        report.append(f"  sample points every {SAMPLE_SPACING_KM:g} km: {n + 1}")
++        report.append("")
++        time.sleep(PAUSE_S)
++    step_df = pd.DataFrame(step_rows)
++    step_df.to_csv(out / "corridor_step_audit.csv", index=False)
++    tag_samples(pd.DataFrame(sample_rows), step_df).to_csv(out / "corridor_sample_points.csv", index=False)
++    report.append("Step refs/names come from OSRM's OpenStreetMap-based graph. They show what the route is tagged as, not a field check.")
++    (out / "corridor_route_check.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
++    print("\n".join(report))
++
++
++def matrix(data_dir: Path, out: Path, osrm_base: str) -> None:
++    sites = pd.read_csv(data_dir / "candidate_sites.csv")
++    sites = sites[sites.model_use.eq("main")].dropna(subset=["latitude", "longitude"]).copy()
++    pts = pd.read_csv(out / "corridor_sample_points.csv")
++    ns = len(sites)
++    chunk = MAX_COORDS_PER_REQUEST - ns
++    if chunk < 1:
++        raise ValueError("Too many sites for one table request")
++    site_coords = [f"{float(r.longitude):.6f},{float(r.latitude):.6f}" for r in sites.itertuples()]
++    s = R.session()
++    rows, snaps, n_req = [], [], 0
++    for direction, grp in pts.groupby("direction", sort=False):
++        for start in range(0, len(grp), chunk):
++            part = grp.iloc[start:start + chunk]
++            coords = site_coords + [f"{float(r.longitude):.6f},{float(r.latitude):.6f}" for r in part.itertuples()]
++            assert len(coords) < 100
++            if n_req:
++                time.sleep(PAUSE_S)
++            # Query string built by hand so the semicolons are sent as-is.
++            url = (f"{osrm_base.rstrip('/')}/table/v1/driving/{';'.join(coords)}"
++                   f"?sources={';'.join(str(i) for i in range(ns))}"
++                   f"&destinations={';'.join(str(i) for i in range(ns, len(coords)))}&annotations=duration,distance")
++            payload = get_json(s, url, out, "osrm", f"corridor_table_{direction}_{start:03d}")
++            n_req += 1
++            if payload.get("code") != "Ok":
++                raise RuntimeError(f"OSRM table {direction} {start}: code {payload.get('code')} {payload.get('message', '')}")
++            print(f"OSRM table {direction} points {start}-{start + len(part) - 1}: {len(coords)} coordinates, code Ok")
++            dur, dist, dwp = payload["durations"], payload["distances"], payload["destinations"]
++            for j, p in enumerate(part.itertuples()):
++                wp = dwp[j]
++                sd = wp.get("distance")
++                snaps.append({"direction": direction, "sequence": p.sequence, "distance_along_modelled_stretch_km": p.distance_along_modelled_stretch_km,
++                              "on_NH16_ref_step": getattr(p, "on_NH16_ref_step", ""),
++                              "latitude": p.latitude, "longitude": p.longitude, "snapped_latitude": wp["location"][1], "snapped_longitude": wp["location"][0],
++                              "snap_distance_m": sd, "snapped_road_name": wp.get("name", ""),
++                              "snap_flag": f"CHECK: snapped more than {SAMPLE_SNAP_FLAG_M:g} m" if sd is None or float(sd) > SAMPLE_SNAP_FLAG_M else ""})
++                for i, sr in enumerate(sites.itertuples()):
++                    sec, m = dur[i][j], dist[i][j]
++                    rows.append({"site_id": str(sr.site_id), "site_name": sr.name, "site_status": SITE_STATUS, "direction": direction,
++                                 "sequence": p.sequence, "distance_along_modelled_stretch_km": p.distance_along_modelled_stretch_km,
++                                 "sample_latitude": p.latitude, "sample_longitude": p.longitude,
++                                 "on_NH16_ref_step": getattr(p, "on_NH16_ref_step", ""),
++                                 "road_distance_km": None if m is None else round(float(m) / 1000, 3),
++                                 "road_travel_time_min": None if sec is None else round(float(sec) / 60, 3),
++                                 R.COL_CAR: None if sec is None else round(float(sec) / 60 + R.CAR_DEPARTURE_DELAY_MIN, 3),
++                                 R.COL_TWO_WHEELER: None if m is None else round(float(m) / 1000 / R.TWO_WHEELER_SPEED_KMH * 60 + R.TWO_WHEELER_DEPARTURE_DELAY_MIN, 3),
++                                 "pair_routable": sec is not None and m is not None})
++    mat = pd.DataFrame(rows)
++    mat["scenario_columns_note"] = ("BOTH scenario columns are ASSUMPTIONS, not measurements: (1) OSRM car-profile road time + assumed 1 min departure delay; "
++                                    "(2) OSRM road distance at an assumed 45 km/h two-wheeler average + assumed 3 min departure delay")
++    mat["stretch_note"] = LABEL
++    mat.to_csv(out / "corridor_travel_time_matrix_osrm.csv", index=False)
++    sn = pd.DataFrame(snaps)
++    sn.to_csv(out / "corridor_sample_snap_audit.csv", index=False)
++    flagged = sn[sn.snap_flag.ne("")]
++    print(f"Requests: {n_req}; sites: {ns} ({SITE_STATUS}); sample points: {len(pts)}; pairs: {len(mat)}; routable: {int(mat.pair_routable.sum())}")
++    print(f"Sample points snapped more than {SAMPLE_SNAP_FLAG_M:g} m: {len(flagged)}; largest snap {pd.to_numeric(sn.snap_distance_m).max():.1f} m")
++    if len(flagged):
++        print(flagged[["direction", "sequence", "latitude", "longitude", "snap_distance_m", "snapped_road_name"]].to_string(index=False))
++
++
++def main() -> None:
++    here = Path(__file__).resolve().parent
++    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
++    ap.add_argument("command", choices=["build", "matrix"])
++    ap.add_argument("--data-dir", default=str(here))
++    ap.add_argument("--out-dir", default=str(here / "routing_output"))
++    ap.add_argument("--osrm-base", default=R.DEFAULT_OSRM)
++    args = ap.parse_args()
++    (build if args.command == "build" else matrix)(Path(args.data_dir).resolve(), Path(args.out_dir).resolve(), args.osrm_base)
++
++
++if __name__ == "__main__":
++    main()
+--- /dev/null
++++ b/segment_coverage.py
+@@ -0,0 +1,187 @@
++#!/usr/bin/env python3
++"""First-Five Grid: segment coverage on the modelled stretch. Reads saved files only; makes NO network calls.
++
++Input: routing_output/corridor_travel_time_matrix_osrm.csv (from corridor_osrm.py matrix) and candidate_sites.csv.
++
++For both scenario columns and T = 5, 10, 15 minutes it reports:
++  a. coverage (share of 1 km sample points reachable within T) with all main sites active
++  b. best achievable coverage for p = 1..8 posts by exact enumeration, with greedy and evenly spaced for comparison
++  c. every uncovered stretch longer than 2 km with all main sites active, by direction, with start/end coordinates
++
++Read the output with these limits in mind:
++  - Both scenario times are ASSUMPTIONS, not measurements.
++  - Sites are unverified mapped candidates: not visited, not confirmed open, staffed, willing or able to respond.
++  - The sample points lie on a MODELLED STRETCH taken from an OSRM route. It is not official chainage, and points
++    flagged on_NH16_ref_step = False are on another road. Coverage is reported for all points and for the
++    NH16-ref points separately.
++  - This is modelled reachability of points on a line. It is not crash coverage and not response performance.
++"""
++from __future__ import annotations
++import argparse
++import itertools
++from pathlib import Path
++
++import numpy as np
++import pandas as pd
++
++SCENARIOS = [
++    ("car (ASSUMPTION: OSRM car time + 1 min delay)", "assumed_scenario_osrm_car_time_plus_1min_delay_min"),
++    ("two-wheeler (ASSUMPTION: 45 km/h + 3 min delay)", "assumed_scenario_two_wheeler_45kmh_plus_3min_delay_min"),
++]
++SUBSETS = ["all sample points", "NH16-ref sample points only"]
++SITE_NOTE = "sites are unverified mapped candidates"
++STRETCH_NOTE = "modelled stretch from an OSRM route; not official chainage"
++
++
++def pct(mask: np.ndarray) -> float:
++    return round(100.0 * float(mask.mean()), 2) if mask.size else float("nan")
++
++
++def exact_best(cov: np.ndarray, p: int) -> tuple[tuple[int, ...], int, int]:
++    """Best combination by exact enumeration; also how many combinations tie for best."""
++    best, best_n, ties = None, -1, 0
++    for combo in itertools.combinations(range(cov.shape[0]), p):
++        n = int(cov[list(combo)].any(axis=0).sum())
++        if n > best_n:
++            best, best_n, ties = combo, n, 1
++        elif n == best_n:
++            ties += 1
++    return best, best_n, ties
++
++
++def greedy(cov: np.ndarray, p: int) -> tuple[list[int], int]:
++    chosen: list[int] = []
++    covered = np.zeros(cov.shape[1], dtype=bool)
++    for _ in range(p):
++        gains = [(-1 if i in chosen else int((covered | cov[i]).sum())) for i in range(cov.shape[0])]
++        i = int(np.argmax(gains))  # first site wins a tie
++        chosen.append(i); covered |= cov[i]
++    return chosen, int(covered.sum())
++
++
++def evenly_spaced(pos_km: np.ndarray, p: int) -> list[int]:
++    """Same rule as compare_routed_placements.py: nearest unused site to each of p equal-interval midpoints of pos_km."""
++    lo, hi = float(pos_km.min()), float(pos_km.max())
++    chosen: list[int] = []
++    for i in range(p):
++        target = lo + (i + 0.5) * (hi - lo) / p
++        order = sorted((j for j in range(len(pos_km)) if j not in chosen), key=lambda j: (abs(pos_km[j] - target), pos_km[j]))
++        chosen.append(order[0])
++    return chosen
++
++
++def main() -> None:
++    here = Path(__file__).resolve().parent
++    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
++    ap.add_argument("--data-dir", default=str(here))
++    ap.add_argument("--routing-dir", default=str(here / "routing_output"))
++    ap.add_argument("--thresholds", default="5,10,15")
++    ap.add_argument("--max-posts", type=int, default=8)
++    ap.add_argument("--min-uncovered-km", type=float, default=2.0)
++    args = ap.parse_args()
++    rdir = Path(args.routing_dir)
++    m = pd.read_csv(rdir / "corridor_travel_time_matrix_osrm.csv")
++    sites = pd.read_csv(Path(args.data_dir) / "candidate_sites.csv")
++    sites = sites[sites.model_use.eq("main")].sort_values("pos_km")
++    site_ids = [str(x) for x in sites.site_id if str(x) in set(m.site_id.astype(str))]
++    missing = [str(x) for x in sites.site_id if str(x) not in site_ids]
++    if missing:
++        raise ValueError(f"Main sites missing from the matrix: {missing}. Rerun corridor_osrm.py matrix.")
++    pos_km = sites.set_index(sites.site_id.astype(str)).loc[site_ids, "pos_km"].to_numpy(float)
++    pts = (m[["direction", "sequence", "distance_along_modelled_stretch_km", "sample_latitude", "sample_longitude", "on_NH16_ref_step"]]
++           .drop_duplicates(["direction", "sequence"]).sort_values(["direction", "sequence"]).reset_index(drop=True))
++    on16 = pts.on_NH16_ref_step.astype(str).str.lower().eq("true").to_numpy()
++    spacing = float(pts.distance_along_modelled_stretch_km.diff().dropna().abs().replace(0, np.nan).min())
++    thresholds = [float(x) for x in args.thresholds.split(",") if x.strip()]
++    key = pd.MultiIndex.from_frame(pts[["direction", "sequence"]])
++
++    all_rows, place_rows, gap_rows = [], [], []
++    for label, col in SCENARIOS:
++        wide = m.pivot(index="site_id", columns=["direction", "sequence"], values=col).loc[site_ids, key].to_numpy(float)
++        for T in thresholds:
++            cov_all = np.nan_to_num(wide, nan=np.inf) <= T
++            any_all = cov_all.any(axis=0)
++            # a. all main sites active
++            row = {"scenario": label, "T_min": T, "main_sites": len(site_ids), "sample_points": len(pts),
++                   "covered_pct_all_points": pct(any_all), "covered_pct_NH16_ref_points": pct(any_all[on16])}
++            for d in pts.direction.unique():
++                row[f"covered_pct_{d}"] = pct(any_all[(pts.direction == d).to_numpy()])
++            all_rows.append(row)
++            # b. placements
++            for subset in SUBSETS:
++                keep = np.ones(len(pts), bool) if subset == SUBSETS[0] else on16
++                cov = cov_all[:, keep]
++                ceiling = pct(cov.any(axis=0))
++                for p in range(1, min(args.max_posts, len(site_ids)) + 1):
++                    ex, ex_n, ties = exact_best(cov, p)
++                    gr, gr_n = greedy(cov, p)
++                    ev = evenly_spaced(pos_km, p)
++                    ev_n = int(cov[ev].any(axis=0).sum())
++                    n = cov.shape[1]
++                    if ex_n == gr_n == ev_n:
++                        verdict = "tie: exact = greedy = evenly spaced"
++                    elif ex_n == gr_n:
++                        verdict = "tie: exact = greedy; evenly spaced lower"
++                    elif ex_n == ev_n:
++                        verdict = "tie: exact = evenly spaced; greedy lower"
++                    else:
++                        verdict = "exact highest; greedy and evenly spaced lower"
++                    place_rows.append({
++                        "scenario": label, "T_min": T, "sample_subset": subset, "posts_p": p, "points_in_subset": n,
++                        "exact_best_pct": round(100 * ex_n / n, 2), "greedy_pct": round(100 * gr_n / n, 2),
++                        "evenly_spaced_pct": round(100 * ev_n / n, 2), "all_main_sites_pct": ceiling, "comparison": verdict,
++                        "exact_combinations_tied_for_best": ties,
++                        "exact_sites": "|".join(site_ids[i] for i in ex), "greedy_sites": "|".join(site_ids[i] for i in gr),
++                        "evenly_spaced_sites": "|".join(site_ids[i] for i in ev),
++                        "note": f"{SITE_NOTE}; scenario time is an assumption; {STRETCH_NOTE}; evenly spaced uses provisional pos_km",
++                    })
++            # c. uncovered stretches with all main sites active
++            for d in pts.direction.unique():
++                g = pts[(pts.direction == d).to_numpy()]
++                unc = ~any_all[g.index.to_numpy()]
++                start = None
++                for k in range(len(g) + 1):
++                    if k < len(g) and unc[k]:
++                        start = k if start is None else start
++                        continue
++                    if start is not None:
++                        a, b, npts = g.iloc[start], g.iloc[k - 1], k - start
++                        length = npts * spacing
++                        if length > args.min_uncovered_km:
++                            gap_rows.append({
++                                "scenario": label, "T_min": T, "direction": d,
++                                "from_km": a.distance_along_modelled_stretch_km, "to_km": b.distance_along_modelled_stretch_km,
++                                "uncovered_sample_points": npts, "approx_uncovered_length_km": round(length, 1),
++                                "start_latitude": a.sample_latitude, "start_longitude": a.sample_longitude,
++                                "end_latitude": b.sample_latitude, "end_longitude": b.sample_longitude,
++                                "points_not_on_NH16_ref_step": int((~g.on_NH16_ref_step.astype(str).str.lower().eq("true")).iloc[start:k].sum()),
++                                "note": f"length = uncovered points x {spacing:g} km spacing (resolution {spacing:g} km); start/end are the first and last uncovered sample points; {STRETCH_NOTE}",
++                            })
++                        start = None
++    a_df, p_df, g_df = pd.DataFrame(all_rows), pd.DataFrame(place_rows), pd.DataFrame(gap_rows)
++    a_df.to_csv(rdir / "segment_coverage_all_sites.csv", index=False)
++    p_df.to_csv(rdir / "segment_coverage_by_posts.csv", index=False)
++    g_df.to_csv(rdir / "segment_uncovered_stretches.csv", index=False)
++
++    pd.set_option("display.width", 250); pd.set_option("display.max_rows", 500); pd.set_option("display.max_colwidth", 60)
++    print("SEGMENT COVERAGE ON THE MODELLED STRETCH: modelled reachability of 1 km sample points, not crash coverage")
++    print(f"Limits: {SITE_NOTE}; both scenario times are assumptions; {STRETCH_NOTE}.")
++    print(f"Sample points: {len(pts)} ({int(on16.sum())} on an NH16-ref step, {int((~on16).sum())} on another road); main sites: {len(site_ids)}; spacing {spacing:g} km\n")
++    print("(a) COVERAGE WITH ALL MAIN SITES ACTIVE (% of sample points within T)")
++    print(a_df.to_string(index=False))
++    for subset in SUBSETS:
++        print(f"\n(b) COVERAGE BY NUMBER OF POSTS, {subset.upper()} (% of points; exact / greedy / evenly spaced)")
++        for label, _ in SCENARIOS:
++            sub = p_df[(p_df.sample_subset == subset) & (p_df.scenario == label)]
++            print(f"\n  {label}")
++            print(sub[["T_min", "posts_p", "exact_best_pct", "greedy_pct", "evenly_spaced_pct", "all_main_sites_pct", "comparison", "exact_sites"]].to_string(index=False))
++    print(f"\n(c) UNCOVERED STRETCHES LONGER THAN {args.min_uncovered_km:g} km WITH ALL MAIN SITES ACTIVE")
++    if len(g_df):
++        print(g_df.drop(columns=["note"]).to_string(index=False))
++    else:
++        print("  none")
++    print(f"\nWrote {rdir / 'segment_coverage_all_sites.csv'}, {rdir / 'segment_coverage_by_posts.csv'}, {rdir / 'segment_uncovered_stretches.csv'}")
++
++
++if __name__ == "__main__":
++    main()

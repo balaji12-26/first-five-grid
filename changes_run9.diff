@@ -1,0 +1,253 @@
+--- a/merge_desk_sites.py
++++ b/merge_desk_sites.py
+@@ -19,7 +19,9 @@
+     are listed as kept separate.
+   - F014 is sensitivity_only whatever its distance (approximate coordinates). A register note saying
+     "sensitivity only" is honoured. candidate_sites.csv's own sensitivity_only flags are kept.
+-  - Any site more than 300 m from the modelled stretch (either carriageway line) is sensitivity_only.
++  - Any site more than 300 m from the modelled stretch (either carriageway line) is sensitivity_only, except S29
++    and S30, which are exempt (beyond the northern end but on the same road).
++  - pos_km in the merged file is the site's projected position along the northbound modelled stretch.
+   - Rows without coordinates are written out with their notes. Nothing is geocoded or guessed.
+ 
+ Writes candidate_sites_merged.csv and, in outputs/desk_merged/: round5_register_counts.csv,
+@@ -39,6 +41,11 @@
+ SAME_PLACE_M = 150.0
+ OFF_STRETCH_M = 300.0
+ ALWAYS_SENSITIVITY = {"F014": "coordinates are approximate (register note); sensitivity_only whatever its distance"}
++# Sites kept as main although they are more than 300 m from the modelled stretch (team decision, 14 Dec 2026).
++EXEMPT_FROM_OFF_STRETCH_RULE = {
++    "S29": "beyond the northern end of the modelled stretch but on the same road; exempt from the 300 m rule",
++    "S30": "beyond the northern end of the modelled stretch but on the same road; exempt from the 300 m rule",
++}
+ STATUS = "unverified desk candidate; not visited"
+ SRC_CAND, SRC_REG, SRC_OSM = "candidate_sites.csv", "round5 register", "OSM pin (Overpass 2026-12-14)"
+ 
+@@ -178,12 +185,18 @@
+         s["nearest_point_southbound_km"] = round(pr["southbound"][0], 2)
+         if s["site_id"] in ALWAYS_SENSITIVITY:
+             s["reasons"].append(ALWAYS_SENSITIVITY[s["site_id"]])
+-        if s["distance_to_modelled_stretch_m"] > OFF_STRETCH_M:
++        if s["site_id"] in EXEMPT_FROM_OFF_STRETCH_RULE:
++            s["notes"] += "; " + EXEMPT_FROM_OFF_STRETCH_RULE[s["site_id"]]
++        elif s["distance_to_modelled_stretch_m"] > OFF_STRETCH_M:
+             s["reasons"].append(f"more than {OFF_STRETCH_M:g} m from the modelled stretch ({s['distance_to_modelled_stretch_m']:.0f} m)")
+         if s["reasons"]:
+             s["model_use"] = "sensitivity_only"
+     rows = [{"site_id": s["site_id"], "name": s["name"], "facility_type": s["facility_type"], "latitude": s["latitude"], "longitude": s["longitude"],
+-             "source_url": s["source_url"], "opening_hours_listed": s["opening_hours_listed"], "pos_km": s["pos_km"], "model_use": s["model_use"],
++             "source_url": s["source_url"], "opening_hours_listed": s["opening_hours_listed"],
++             # pos_km here is each site's projected position along the northbound modelled stretch (km from its southern
++             # end), so every merged site has one and the evenly spaced baseline can be computed. It is not chainage.
++             "pos_km": s["nearest_point_northbound_km"], "pos_km_basis": "projection onto the northbound modelled stretch; not official chainage",
++             "pos_km_in_candidate_sites": s["pos_km"], "model_use": s["model_use"],
+              "model_use_reason": " | ".join(s["reasons"]), "provenance": " + ".join(s["sources"]), "merged_from": " | ".join(s["merged_from"]),
+              "distance_to_modelled_stretch_m": s["distance_to_modelled_stretch_m"], "nearest_point_northbound_km": s["nearest_point_northbound_km"],
+              "nearest_point_southbound_km": s["nearest_point_southbound_km"], "status": STATUS, "field_verification": "not verified",
+--- a/segment_coverage.py
++++ b/segment_coverage.py
+@@ -135,6 +135,15 @@
+     return slug
+ 
+ 
++POS_NOTE = "evenly spaced uses provisional pos_km"
++POS_NOTE_PROJECTED = "evenly spaced uses each site's projected position along the northbound modelled stretch"
++
++
++def position_note(sites_path: Path) -> str:
++    cols = pd.read_csv(sites_path, nrows=0).columns
++    return POS_NOTE_PROJECTED if "pos_km_basis" in cols else POS_NOTE
++
++
+ def load_sites(sites_path: Path, matrix: pd.DataFrame, baseline_sites_path: Path) -> tuple[list[str], np.ndarray, str]:
+     """Main sites in pos_km order, checked against the matrix. Returns ids, pos_km and the note describing the sites."""
+     sites = pd.read_csv(sites_path)
+@@ -169,7 +178,7 @@
+ 
+ 
+ def compute(m: pd.DataFrame, site_ids: list[str], pos_km: np.ndarray, thresholds: list[float], max_posts: int = 8,
+-            min_uncovered_km: float = 2.0, site_note: str = SITE_NOTE) -> dict:
++            min_uncovered_km: float = 2.0, site_note: str = SITE_NOTE, pos_note: str = POS_NOTE) -> dict:
+     """Coverage tables from a saved matrix. Pure arithmetic: no file or network access."""
+     pts = (m[["direction", "sequence", "distance_along_modelled_stretch_km", "sample_latitude", "sample_longitude", "on_NH16_ref_step"]]
+            .drop_duplicates(["direction", "sequence"]).sort_values(["direction", "sequence"]).reset_index(drop=True))
+@@ -223,7 +232,7 @@
+                         "exact_combinations_tied_for_best": ties,
+                         "exact_sites": "|".join(site_ids[i] for i in ex), "greedy_sites": "|".join(site_ids[i] for i in gr),
+                         "evenly_spaced_sites": "|".join(site_ids[i] for i in ev),
+-                        "note": f"{site_note}; scenario time is an assumption; {STRETCH_NOTE}; evenly spaced uses provisional pos_km",
++                        "note": f"{site_note}; scenario time is an assumption; {STRETCH_NOTE}; {pos_note}",
+                     })
+             # c. uncovered stretches with all main sites active
+             for d in pts.direction.unique():
+@@ -252,7 +261,7 @@
+     thresholds = thresholds or [5.0, 10.0, 15.0]
+     m = pd.read_csv(matrix_path)
+     site_ids, pos_km, site_note = load_sites(sites_path, m, baseline_sites_path)
+-    res = compute(m, site_ids, pos_km, thresholds, max_posts, min_uncovered_km, site_note)
++    res = compute(m, site_ids, pos_km, thresholds, max_posts, min_uncovered_km, site_note, position_note(sites_path))
+     a_df, p_df, g_df = res["all_sites"], res["by_posts"], res["uncovered"]
+     out_dir = out_root / label_slug(label)
+     out_dir.mkdir(parents=True, exist_ok=True)
+--- a/build_map.py
++++ b/build_map.py
+@@ -55,7 +55,7 @@
+ def build_data(data_dir: Path, rdir: Path, sites_path: Path, matrix_path: Path, label: str) -> dict:
+     m = pd.read_csv(matrix_path)
+     site_ids, pos_km, site_note = SC.load_sites(sites_path, m, data_dir / "candidate_sites.csv")
+-    res = SC.compute(m, site_ids, pos_km, [5.0, 10.0, 15.0], 8, 2.0, site_note)
++    res = SC.compute(m, site_ids, pos_km, [5.0, 10.0, 15.0], 8, 2.0, site_note, SC.position_note(sites_path))
+     pts_meta = pd.read_csv(rdir / "corridor_sample_points.csv")
+     steps = pd.read_csv(rdir / "corridor_step_audit.csv")
+     scenarios = [{"key": SCENARIO_KEYS[col][0], "label": SCENARIO_KEYS[col][1], "column": col} for _, col in res["scenarios"]]
+@@ -164,6 +164,7 @@
+   .dot { border-radius: 50%; }
+   .site-main { width: 16px; height: 16px; border-radius: 50%; background: var(--main); border: 2px solid #fff; box-shadow: 0 0 0 1px #173f80; }
+   .site-main.off { background: #9db4d8; box-shadow: 0 0 0 1px #9db4d8; }
++  .access-pt { width: 14px; height: 14px; background: #e08a00; border: 2px solid #fff; box-shadow: 0 0 0 1px #7a4b00; transform: rotate(45deg); }
+   .site-sens { width: 14px; height: 14px; background: #fff; border: 2px dashed #777; }
+   .site-field { width: 18px; height: 18px; border-radius: 50%; background: #0b7a3b; border: 2px solid #fff; box-shadow: 0 0 0 1px #064d25; color: #fff; font-size: 12px; line-height: 14px; text-align: center; font-weight: 700; }
+   .site-field.off { background: #8fbfa3; }
+@@ -223,6 +224,7 @@
+       <div><span class="sw" style="border:2px dashed #777;background:#fff"></span>sensitivity_only site (not used in coverage)</div>
+       <div><span class="sw dot" style="background:#0b7a3b"></span>field-checked site (census)</div>
+       <div><span class="sw dot" style="border:2px dashed #222;background:transparent"></span>crash reference pin: approximate</div>
++      <div id="legend-access" style="display:none"><span class="sw" style="background:#e08a00;transform:rotate(45deg) scale(.8)"></span>southern gap: where OSRM routes joined the northbound carriageway</div>
+     </div>
+     <div class="muted" style="margin-top:10px" id="foot"></div>
+   </div>
+@@ -315,8 +317,19 @@
+ $("crash-note").textContent = "Hollow dashed markers are approximate reference pins from news reports, not crash locations (" +
+   (D.crashes.map(c => c.id).join(", ") || "none") + "). Not shown because no pin has been entered: " + (D.pending_crashes.map(c => c.id).join(", ") || "none") + ".";
+ 
++const accessGroup = L.layerGroup();
++(D.access_points || []).forEach(a => {
++  L.marker([a.lat, a.lon], { icon: L.divIcon({ className: "", html: '<div class="access-pt"></div>', iconSize: [14, 14], iconAnchor: [7, 7] }), zIndexOffset: 800 })
++    .bindTooltip(a.id + ": northbound access, km " + a.km, { direction: "left", offset: [-8, 0] })
++    .bindPopup("<b>" + esc(a.id) + ": where OSRM routes joined the northbound carriageway</b><br>" + esc(a.lat) + ", " + esc(a.lon) + " · km " + esc(a.km) + " along the modelled stretch (" + esc(a.where) + ")" +
++               "<br>OSRM manoeuvre: " + esc(a.manoeuvre) + " onto " + esc(a.road) + "<br>Used by " + esc(a.n) + " of the 16 test routes: " + esc(a.used_by) +
++               "<br><i>From OSRM routes for unverified desk candidates. Not a field observation, and not a list of every crossing.</i>")
++    .addTo(accessGroup);
++});
++if ((D.access_points || []).length) { accessGroup.addTo(map); $("legend-access").style.display = ""; }
+ L.control.layers(null, Object.assign({}, ...DIRS.map(d => ({ [d[0].toUpperCase() + d.slice(1) + " carriageway"]: dirGroup[d] })), {
+-  "Candidate sites": siteGroup, "Old NH16 Road section (pending)": pendingGroup, "Crash reference pins (approximate)": crashGroup }), { collapsed: window.innerWidth < 900 }).addTo(map);
++  "Candidate sites": siteGroup, "Old NH16 Road section (pending)": pendingGroup, "Crash reference pins (approximate)": crashGroup },
++  (D.access_points || []).length ? { "Southern-gap access points (OSRM routes)": accessGroup } : {}), { collapsed: window.innerWidth < 900 }).addTo(map);
+ map.fitBounds(L.latLngBounds(allLatLng).pad(0.05));
+ 
+ // ---------- coverage ----------
+@@ -546,7 +559,7 @@
+ 
+ 
+ def write_map(data_dir: Path, rdir: Path, sites_path: Path, matrix_path: Path, out_path: Path, label: str,
+-              extra_sets: list[tuple[str, Path, Path]] | None = None) -> Path:
++              extra_sets: list[tuple[str, Path, Path]] | None = None, access_points_path: Path | None = None) -> Path:
+     """extra_sets: further (label, sites file, matrix file) site sets the page can switch to. The corridor, sample
+     points and crash pins are shared; each set has its own sites, travel times and exact-optimal post sets."""
+     data = build_data(data_dir, rdir, sites_path, matrix_path, label)
+@@ -557,6 +570,13 @@
+             raise ValueError(f"Site set {lab!r} has different scenario columns from the first set; rebuild its matrix.")
+         sets.append({k: other[k] for k in SET_KEYS})
+     data["sets"] = sets
++    # Optional layer: points where OSRM routes joined the northbound carriageway near the southern gap (southern_gap.py).
++    data["access_points"] = []
++    if access_points_path and Path(access_points_path).exists():
++        for r in pd.read_csv(access_points_path, keep_default_na=False).itertuples():
++            data["access_points"].append({"id": r.access_id, "lat": float(r.latitude), "lon": float(r.longitude), "km": float(r.km_along_modelled_stretch),
++                                          "where": r.where, "n": int(r.routes_using_it), "used_by": r.used_by, "manoeuvre": r.osrm_manoeuvre,
++                                          "road": r.road_joined_from_or_onto})
+     payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("</", "<\\/")
+     js, css = leaflet_assets()
+     # Fill the template in one pass so text inside the library or the data can never be mistaken for a placeholder.
+@@ -579,13 +599,16 @@
+     ap.add_argument("--compare-sites", default=None, help="A second site list the page can switch to (for example candidate_sites_merged.csv)")
+     ap.add_argument("--compare-matrix", default=None, help="Saved corridor matrix for the second site list")
+     ap.add_argument("--compare-label", default="desk merged, 14 Dec 2026, unverified desk candidates")
++    ap.add_argument("--access-points", default=str(here / "outputs" / "southern_gap" / "access_points.csv"),
++                    help="Southern-gap access points from southern_gap.py; shown as a separate layer if the file exists")
+     args = ap.parse_args()
+     if bool(args.compare_sites) != bool(args.compare_matrix):
+         ap.error("--compare-sites and --compare-matrix must be given together")
+     data_dir, rdir = Path(args.data_dir), Path(args.routing_dir)
+     out = write_map(data_dir, rdir, Path(args.sites) if args.sites else data_dir / "candidate_sites.csv",
+                     Path(args.matrix) if args.matrix else rdir / "corridor_travel_time_matrix_osrm.csv", Path(args.out), args.label,
+-                    [(args.compare_label, Path(args.compare_sites), Path(args.compare_matrix))] if args.compare_sites else None)
++                    [(args.compare_label, Path(args.compare_sites), Path(args.compare_matrix))] if args.compare_sites else None,
++                    Path(args.access_points))
+     print(f"Wrote {out} ({out.stat().st_size / 1024:.0f} kB). Open it in a browser (only the background tiles need a connection); the dispatch mode is a SIMULATION and sends nothing.")
+ 
+ 
+--- a/reproduce.py
++++ b/reproduce.py
+@@ -89,7 +89,17 @@
+         merged_dir = SC.run(merged_matrix, merged_sites, sites, out_root, "desk_merged", quiet=True)
+         print(f"   Merged-list coverage tables rebuilt in {merged_dir} (unverified desk candidates)")
+         extra = [("desk merged, 14 Dec 2026, unverified desk candidates", merged_sites, merged_matrix)]
+-    map_path = build_map.write_map(HERE, rdir, sites, matrix, out_root / "map.html", "desk baseline, 13 Dec 2026, unverified candidate sites", extra)
++    access = None
++    try:
++        import contextlib, io
++        import southern_gap
++        with contextlib.redirect_stdout(io.StringIO()):
++            southern_gap.analyse(HERE, out_root / "southern_gap")
++        access = out_root / "southern_gap" / "access_points.csv"
++        print(f"   Southern-gap route analysis rebuilt in {out_root / 'southern_gap'} from the saved OSRM routes")
++    except FileNotFoundError as exc:
++        print(f"   Southern-gap analysis skipped: {exc}")
++    map_path = build_map.write_map(HERE, rdir, sites, matrix, out_root / "map.html", "desk baseline, 13 Dec 2026, unverified candidate sites", extra, access)
+     print(f"4. Map rebuilt: {map_path}")
+ 
+     ok = True
+--- a/README.md
++++ b/README.md
+@@ -115,6 +115,7 @@
+ | `import_census.py` | no | validate and import a field census |
+ | `photos_to_census.py` | no | draft census CSV from the GPS position and capture time in phone photos |
+ | `merge_desk_sites.py` | no | merge `candidate_sites.csv`, the Round-5 register rows that have coordinates, and the OSM fuel and restaurant pins into `candidate_sites_merged.csv`, with provenance and a merge log |
++| `southern_gap.py` | only with `--fetch` | OSRM routes from S28, S26, F001 and S17 to northbound sample points 0, 5, 10 and 14; where each joins the northbound carriageway; crossings used |
+ | `review_osm_facilities.py` | no | OSM-mapped facilities near the modelled stretch and inside its uncovered gaps (leads for a field check) |
+ | `build_map.py` | no | `outputs/map.html` |
+ | `reproduce.py` | no (blocked) | rebuild all tables and the map, and compare with the saved run-5 tables |
+@@ -204,16 +205,25 @@
+ 
+ ### Desk merged, 14 Dec 2026, unverified desk candidates
+ 
+-A second site list, `candidate_sites_merged.csv`, combines three desk sources: `candidate_sites.csv`, the Round-5 register rows that have coordinates, and the OSM fuel and restaurant pins within 500 m of the modelled stretch. **Every site in it is an unverified desk candidate**: a locator listing, a register row or an OSM pin. None has been visited. Records of the same type from different sources within 150 m are treated as one place; every merge is listed in `outputs/desk_merged/merge_log.csv`. A site more than 300 m from the modelled stretch is sensitivity_only, which under this rule includes S29 and S30 (about 1.5 km beyond the northern end). OSRM tables for all 60 sites were fetched on 14 Dec 2026 (`routing_output/corridor_travel_time_matrix_osrm_merged.csv`); no site snapped more than 150 m.
++A second site list, `candidate_sites_merged.csv`, combines three desk sources: `candidate_sites.csv`, the Round-5 register rows that have coordinates, and the OSM fuel and restaurant pins within 500 m of the modelled stretch. **Every site in it is an unverified desk candidate**: a locator listing, a register row or an OSM pin. None has been visited. Records of the same type from different sources within 150 m are treated as one place; every merge is listed in `outputs/desk_merged/merge_log.csv`. A site more than 300 m from the modelled stretch is sensitivity_only, except S29 and S30, which are exempt (about 1.5 km beyond the northern end but on the same road). OSRM tables for all 60 sites were fetched on 14 Dec 2026 (`routing_output/corridor_travel_time_matrix_osrm_merged.csv`); no site snapped more than 150 m.
+ 
+-- 60 sites: 40 main, 20 sensitivity_only. The 27 register rows without coordinates are in `outputs/desk_merged/round5_rows_without_coordinates.csv`; nothing was geocoded or guessed.
+-- Coverage tables are in `outputs/desk_merged/`, and the map has a site-set switch (desk baseline / desk merged). The two lists are not nested (the merged list drops S29 and S30 from the main set), so the figures are two separate desk scenarios, not a before and after.
+-- With 40 main sites the exact optimum is found by branch and bound instead of listing every combination (checked against full enumeration in the tests); the number of tied combinations is then not counted, and evenly spaced placement is not computed because the new sites have no `pos_km`.
++- 60 sites: 42 main, 18 sensitivity_only (S29 and S30 are exempt from the 300 m rule: beyond the northern end of the modelled stretch but on the same road). The 27 register rows without coordinates are in `outputs/desk_merged/round5_rows_without_coordinates.csv`; nothing was geocoded or guessed.
++- Coverage tables are in `outputs/desk_merged/`, and the map has a site-set switch (desk baseline / desk merged). Every main site of the baseline is also a main site of the merged list.
++- With 42 main sites the exact optimum is found by branch and bound instead of listing every combination (checked against full enumeration in the tests); the number of tied combinations is then not counted. In the merged file `pos_km` is each site's projected position along the northbound modelled stretch (not chainage), and the evenly spaced baseline uses it.
+ - **Southern end.** No merged site within 300 m of the stretch lies on the first 11 km northbound. F001 is a Jio-bp locator listing, not a verified or operating site; its listed coordinates are about 1.6 km from the modelled stretch, and S17's are about 1.2 km away, so both are sensitivity_only here. This is a gap in the coordinate-bearing desk inventory, not evidence that no facility exists there.
++
++### The southern gap: northbound km 0 to 14 (unverified desk candidates)
+ 
++Sixteen OSRM routes (S28, S26, F001, S17 to northbound sample points 0, 5, 10 and 14, fetched 14 Dec 2026) show why this stretch stays uncovered in every scenario. Files are in `outputs/southern_gap/`; the map shows the access points as a separate layer.
++
++- The two main sites nearest the southern end, S28 (km 12.0) and S26 (km 15.4), are reached from the southbound carriageway. To get to a northbound point they drive 11 to 14 km south, cross at the junction near (16.0729, 80.1398), about km 0.8, and come back north. S28 to northbound point 10 is 21.4 km by road for 1.95 km in a straight line (16.3 minutes of OSRM road time).
++- No route used any crossing between that junction and the two sites. Because OSRM returns the fastest route, this means its graph offers a car no quicker crossing between about km 0.8 and km 15.
++- F001 (a Jio-bp locator listing, not a verified or operating site) and S17 join the northbound carriageway at about km 1.05, near (16.0748, 80.1395), and reach northbound points 5, 10 and 14 in about 6, 9 and 12 minutes of OSRM road time. Both are sensitivity_only because their listed coordinates are more than 1 km from the modelled stretch, so they do not count towards coverage.
++- **What this cannot tell:** these are the joins and crossings 16 fastest car routes used. It is not a list of every crossing mapped in OpenStreetMap, and it says nothing about median openings, underpasses or service-road links that exist on the ground but are not mapped, or that a two-wheeler could use.
++
+ ### Tests
+ 
+-`python -m pytest -q`: 10 passed (14 Dec 2026).
++`python -m pytest -q`: 11 passed (14 Dec 2026).
+ 
+ - coverage percentages, exact, greedy and evenly spaced placement, inclusive threshold and uncovered-stretch rules on a tiny hand-made fixture (not real data);
+ - a case where exact placement beats greedy, and branch and bound against full enumeration;
+--- a/tests/test_coverage.py
++++ b/tests/test_coverage.py
+@@ -93,3 +93,8 @@
+             chosen, n = SC.exact_best_branch_and_bound(cov, p)
+             assert n == SC.exact_best(cov, p)[1]
+             assert len(chosen) == p and int(cov[list(chosen)].any(axis=0).sum()) == n
++
++
++def test_evenly_spaced_uses_the_position_column():
++    # Positions 0, 1, 2, 10: with two posts the targets are 2.5 and 7.5, so the picks are the sites at 2 and 10.
++    assert SC.evenly_spaced(np.array([0.0, 1.0, 2.0, 10.0]), 2) == [2, 3]

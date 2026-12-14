@@ -1,0 +1,278 @@
+--- a/build_map.py
++++ b/build_map.py
+@@ -4,8 +4,9 @@
+   python build_map.py                       # desk baseline
+   python build_map.py --sites candidate_sites_field.csv --matrix <matrix for that list> --label field_14dec
+ 
+-The page is one self-contained HTML file: the data is embedded as JSON; only the Leaflet library and the
+-background map tiles are loaded by the browser when the page is opened. It has two modes:
++The page is one self-contained HTML file: the data is embedded as JSON and the Leaflet library (vendor/leaflet-1.9.4,
++BSD 2-Clause) is embedded too. Only the background map tiles need a connection; without one the corridor, sites and
++coverage are drawn on a plain background. It has two modes:
+   Coverage  both carriageways with every 1 km sample point coloured covered/uncovered for the chosen scenario,
+             threshold and number of posts (exact-optimal set), uncovered stretches longer than 2 km, candidate
+             sites, the Old NH16 Road section, and crash proxy pins drawn as approximate.
+@@ -16,8 +17,10 @@
+ """
+ from __future__ import annotations
+ import argparse
++import base64
+ import json
+ import math
++import re
+ import time
+ from pathlib import Path
+ 
+@@ -31,6 +34,7 @@
+     "assumed_scenario_two_wheeler_45kmh_plus_3min_delay_min": ("tw45", "Two-wheeler 45 (assumed: 45 km/h + 3 min delay)"),
+     "assumed_sensitivity_two_wheeler_60kmh_plus_2min_delay_min": ("tw60", "Two-wheeler 60 (assumed sensitivity: 60 km/h + 2 min delay)"),
+ }
++VENDOR_LEAFLET = Path(__file__).resolve().parent / "vendor" / "leaflet-1.9.4"
+ CAVEAT = ("Unverified mapped candidate sites · assumed speeds and delays · modelled reachability on a modelled stretch "
+           "(not official chainage) · NOT response times")
+ 
+@@ -128,8 +132,11 @@
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>First-Five Grid: modelled reachability map</title>
+-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
++<style>/* Leaflet 1.9.4 CSS, BSD 2-Clause, embedded from vendor/leaflet-1.9.4 */
++__LEAFLET_CSS__</style>
+ <style>
++  .leaflet-container { background: #f3f1ec; }
++  .tile-note { background: rgba(255,255,255,.92); border: 1px solid #ccc; border-radius: 6px; padding: 4px 8px; font-size: 12px; color: #444; max-width: 260px; }
+   :root { --covered:#1a7f5a; --uncovered:#d1495b; --pending:#7b3fa0; --main:#1f5fbf; --ink:#1c1c1c; --muted:#5f6368; --line:#d9d9d9; --sim:#b45309; }
+   * { box-sizing: border-box; }
+   html, body { height: 100%; margin: 0; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); }
+@@ -220,13 +227,10 @@
+   <div id="caveat"></div>
+ </div>
+ <script type="application/json" id="data">__DATA__</script>
+-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
++<script>/* Leaflet 1.9.4, BSD 2-Clause, embedded from vendor/leaflet-1.9.4 */
++__LEAFLET_JS__</script>
+ <script>
+ "use strict";
+-if (typeof L === "undefined") {
+-  document.getElementById("map").innerHTML = "<p style='padding:16px'><b>The map library (Leaflet) could not be loaded.</b> This page needs an internet connection for Leaflet and the background tiles; the data itself is embedded in the file.</p>";
+-  throw new Error("Leaflet not loaded");
+-}
+ const D = JSON.parse(document.getElementById("data").textContent);
+ const DIRS = Object.keys(D.dirs);
+ const state = { scen: D.scenarios[0].key, T: 10, posts: "all", mode: "coverage" };
+@@ -245,7 +249,17 @@
+ for (let p = 1; p <= 8; p++) if (D.best[state.scen][String(state.T)][String(p)]) $("posts").add(new Option(p + (p === 1 ? " post" : " posts") + " (exact-optimal set)", p));
+ 
+ const map = L.map("map", { preferCanvas: false });
+-L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors (ODbL)" }).addTo(map);
++// Background tiles are the only thing fetched from the network. If they cannot load, everything else is still drawn
++// on the plain background and a small note says so.
++const tiles = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors (ODbL)" }).addTo(map);
++let tileNote = null;
++tiles.on("tileerror", () => {
++  if (tileNote) return;
++  tileNote = L.control({ position: "bottomleft" });
++  tileNote.onAdd = () => { const d = L.DomUtil.create("div", "tile-note"); d.textContent = "Background map tiles are not available (offline). Corridor, sites and coverage are shown on a plain background."; return d; };
++  tileNote.addTo(map);
++});
++tiles.on("tileload", () => { if (tileNote) { tileNote.remove(); tileNote = null; } });
+ const allLatLng = [];
+ const dirGroup = {}, gapGroup = {}, ptMarkers = {};
+ const siteGroup = L.layerGroup().addTo(map), crashGroup = L.layerGroup().addTo(map), pendingGroup = L.layerGroup().addTo(map), simGroup = L.layerGroup().addTo(map);
+@@ -495,13 +509,31 @@
+ </body>
+ </html>
+ """
++
++
++def leaflet_assets() -> tuple[str, str]:
++    """Leaflet JS and CSS from vendor/, with the CSS images inlined as data URIs so the page needs no CDN."""
++    if not (VENDOR_LEAFLET / "leaflet.js").exists():
++        raise FileNotFoundError(f"Leaflet is missing from {VENDOR_LEAFLET}. See vendor/leaflet-1.9.4/SOURCE.txt for where it came from.")
++    js = (VENDOR_LEAFLET / "leaflet.js").read_text(encoding="utf-8")
++    js = re.sub(r"\n?//# sourceMappingURL=\S+\s*$", "\n", js).replace("</script", "<\\/script")
++    css = (VENDOR_LEAFLET / "leaflet.css").read_text(encoding="utf-8")
++
++    def inline(m: re.Match) -> str:
++        data = base64.b64encode((VENDOR_LEAFLET / "images" / m.group(1)).read_bytes()).decode("ascii")
++        return f"url(data:image/png;base64,{data})"
++    return js, re.sub(r"url\(images/([A-Za-z0-9_.-]+\.png)\)", inline, css)
+ 
+ 
+ def write_map(data_dir: Path, rdir: Path, sites_path: Path, matrix_path: Path, out_path: Path, label: str) -> Path:
+     data = build_data(data_dir, rdir, sites_path, matrix_path, label)
+     payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("</", "<\\/")
++    js, css = leaflet_assets()
++    # Fill the template in one pass so text inside the library or the data can never be mistaken for a placeholder.
++    parts = {"__LEAFLET_CSS__": css, "__LEAFLET_JS__": js, "__DATA__": payload}
++    html = re.sub("|".join(parts), lambda m: parts[m.group(0)], HTML)
+     out_path.parent.mkdir(parents=True, exist_ok=True)
+-    out_path.write_text(HTML.replace("__DATA__", payload), encoding="utf-8")
++    out_path.write_text(html, encoding="utf-8")
+     return out_path
+ 
+ 
+@@ -518,7 +550,7 @@
+     data_dir, rdir = Path(args.data_dir), Path(args.routing_dir)
+     out = write_map(data_dir, rdir, Path(args.sites) if args.sites else data_dir / "candidate_sites.csv",
+                     Path(args.matrix) if args.matrix else rdir / "corridor_travel_time_matrix_osrm.csv", Path(args.out), args.label)
+-    print(f"Wrote {out} ({out.stat().st_size / 1024:.0f} kB). Open it in a browser; the dispatch mode is a SIMULATION and sends nothing.")
++    print(f"Wrote {out} ({out.stat().st_size / 1024:.0f} kB). Open it in a browser (only the background tiles need a connection); the dispatch mode is a SIMULATION and sends nothing.")
+ 
+ 
+ if __name__ == "__main__":
+--- a/reproduce.py
++++ b/reproduce.py
+@@ -11,7 +11,9 @@
+       from routing_output/corridor_travel_time_matrix_osrm.csv and candidate_sites.csv
+   crash_pin_pipeline_check/nearest_three_sites_by_incident.csv, routed_placement_comparison.csv, routed_comparison_summary.txt
+       from routing_output/travel_time_matrix_osrm.csv. PARTIAL PROXY-PIN SAMPLE: a pipeline check, not a result.
+-  map.html
++  osm_facility_review/facilities_in_gaps.csv and two companion files
++      from the saved Overpass facility response in routing_output/raw/ (OSM pins: leads for a field check only)
++  map.html (Leaflet is embedded from vendor/, so the page itself needs no CDN)
+ 
+ Then compares the rebuilt coverage tables with the saved run-5 tables in routing_output/ and exits with status 1
+ if any differs. Sites are unverified mapped candidates; scenario times are assumptions.
+@@ -68,11 +70,24 @@
+         "Only incidents with a reference pin are routed; the pins are approximate proxies, not crash locations.\n", encoding="utf-8")
+     print(f"2. Crash-pin tables rebuilt in {pin_dir} (PARTIAL PROXY-PIN SAMPLE: pipeline check, not a result)")
+ 
++    import review_osm_facilities as REV
++    argv, sys.argv = sys.argv, ["review_osm_facilities.py", "--routing-dir", str(rdir), "--coverage-dir", str(cov_dir),
++                                "--sites", str(sites), "--out-dir", str(out_root / "osm_facility_review")]
++    try:
++        import contextlib, io
++        with contextlib.redirect_stdout(io.StringIO()):
++            REV.main()
++        print(f"3. OSM facility review rebuilt in {out_root / 'osm_facility_review'} (OSM pins: leads for a field check, not candidate sites)")
++    except FileNotFoundError as exc:
++        print(f"3. OSM facility review skipped: {exc}")
++    finally:
++        sys.argv = argv
++
+     map_path = build_map.write_map(HERE, rdir, sites, matrix, out_root / "map.html", "desk baseline, 13 Dec 2026, unverified candidate sites")
+-    print(f"3. Map rebuilt: {map_path}")
++    print(f"4. Map rebuilt: {map_path}")
+ 
+     ok = True
+-    print("4. Rebuilt coverage tables against the saved run-5 tables in routing_output/:")
++    print("5. Rebuilt coverage tables against the saved run-5 tables in routing_output/:")
+     for name in SC.OUTPUT_FILES:
+         same = (cov_dir / name).read_bytes() == (rdir / name).read_bytes()
+         ok &= same
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -1,4 +1,5 @@
+ pandas==3.1.2
+ requests==2.34.2
+ numpy==2.5.5
++pillow==13.0.0
+ pytest==9.2.0
+--- a/README.md
++++ b/README.md
+@@ -56,7 +56,7 @@
+ python reproduce.py
+ ```
+ 
+-Then open `outputs/map.html` in a browser. The page needs an internet connection for the Leaflet library and background tiles; the data is inside the file.
++Then open `outputs/map.html` in a browser. The data and the Leaflet library are inside the file; only the background map tiles need a connection. Without one, the corridor, sites and coverage are drawn on a plain background.
+ 
+ **Run the tests:**
+ 
+@@ -73,7 +73,7 @@
+ python build_map.py --sites candidate_sites_field.csv --matrix routing_output/corridor_travel_time_matrix_osrm_field.csv --label "field census 14 Dec"
+ ```
+ 
+-**Field census.** Copy `census_template.csv`, fill one row per thing seen, and run `import_census.py` on it. Allowed `type` values: fuel, dhaba, restaurant, police, toll, hospital, median_opening, km_stone. Allowed `side` values: towards_vijayawada, towards_chilakaluripet. `on_main_road_or_service_road` takes main_road or service_road; `open_when_passed` takes yes, no or unknown. Rows with errors are reported and listed in `census_import_report.csv`; they are never dropped silently. `census_EXAMPLE_not_real.csv` shows the format with made-up rows at 0.0, 0.0; no script reads it by default and the importer refuses it unless `--allow-example` and an explicit `--out-dir` are given.
++**Field census.** Copy `census_template.csv`, fill one row per thing seen, and run `import_census.py` on it. To start from phone photos instead, run `python photos_to_census.py <photo folder> --out census_draft_14dec.csv`: it reads only the GPS position and capture time from each photo's metadata, fills in census_id, time, latitude, longitude and the photo filename (in `notes`), and leaves every other column blank for you. It never guesses type, name or side from the picture. Photos with no GPS data are listed in `<out>_photos_not_imported.csv`, not dropped silently, and an existing draft is not overwritten without `--overwrite`. HEIC photos must be exported as JPEG first. Allowed `type` values: fuel, dhaba, restaurant, police, toll, hospital, median_opening, km_stone. Allowed `side` values: towards_vijayawada, towards_chilakaluripet. `on_main_road_or_service_road` takes main_road or service_road; `open_when_passed` takes yes, no or unknown. Rows with errors are reported and listed in `census_import_report.csv`; they are never dropped silently. `census_EXAMPLE_not_real.csv` shows the format with made-up rows at 0.0, 0.0; no script reads it by default and the importer refuses it unless `--allow-example` and an explicit `--out-dir` are given.
+ 
+ **Network steps (only when new data is wanted).** These call public servers; if one rejects or rate-limits a request, stop and try later. Do not loop retries.
+ 
+@@ -111,16 +111,20 @@
+ | `segment_coverage.py` | no | coverage tables for any site list and label |
+ | `compare_routed_placements.py` | no | placement comparison on the crash-pin matrix (pipeline check only) |
+ | `import_census.py` | no | validate and import a field census |
++| `photos_to_census.py` | no | draft census CSV from the GPS position and capture time in phone photos |
++| `review_osm_facilities.py` | no | OSM-mapped facilities near the modelled stretch and inside its uncovered gaps (leads for a field check) |
+ | `build_map.py` | no | `outputs/map.html` |
+ | `reproduce.py` | no (blocked) | rebuild all tables and the map, and compare with the saved run-5 tables |
+-| `tests/test_coverage.py` | no | arithmetic tests on a hand-made fixture, and a reproduce check |
++| `tests/test_coverage.py`, `tests/test_photos.py` | no | arithmetic tests on a hand-made fixture, a reproduce check, and the photo reader on synthetic images |
+ 
+ Saved outputs (`routing_output/`): the corridor GeoJSON for each direction, `corridor_sample_points.csv`, `corridor_step_audit.csv`, `corridor_route_check.txt`, `corridor_site_offsets.csv`, `corridor_travel_time_matrix_osrm.csv`, `corridor_sample_snap_audit.csv`, the saved run-5 tables `segment_*.csv`, the crash-pin matrix `travel_time_matrix_osrm.csv` with its snap audit, pending and excluded lists, and `raw/` with every API response, timestamped. The `*_REJECTED_route` files record a route that was rejected before the Old NH16 Road steps were accepted.
+ 
+ **Phone tags are stripped from saved raw responses.** Any key containing phone, mobile, whatsapp, fax or telephone is deleted before a response is written to `routing_output/raw/`, no phone number is written to any CSV, and the census importer removes phone-like numbers from notes.
+ 
+-Rebuilt outputs (`outputs/`): `desk_baseline/` coverage tables, `crash_pin_pipeline_check/` (partial proxy-pin sample; a pipeline check, not a result), and `map.html`.
++Rebuilt outputs (`outputs/`): `desk_baseline/` coverage tables, `crash_pin_pipeline_check/` (partial proxy-pin sample; a pipeline check, not a result), `osm_facility_review/` (OSM pins as leads for a field check), and `map.html`.
+ 
++`vendor/leaflet-1.9.4/` holds the bundled map library with its licence and checksums.
++
+ ## 6. Results (tests, conditions, numbers, failure cases)
+ 
+ ### Desk baseline, 13 Dec 2026, unverified candidate sites
+@@ -197,24 +201,37 @@
+ 
+ ### Tests
+ 
+-`python -m pytest -q`: 7 passed (13 Dec 2026).
++`python -m pytest -q`: 9 passed (14 Dec 2026).
+ 
+ - coverage percentages, exact, greedy and evenly spaced placement, inclusive threshold and uncovered-stretch rules on a tiny hand-made fixture (not real data);
+ - a case where exact placement beats greedy;
+ - `reproduce.py`, run with the network blocked, matches the saved run-5 tables exactly and writes the map;
+-- the census importer refuses the example file.
++- the census importer refuses the example file;
++- the photo reader returns the known position and time from synthetic images, reports photos without GPS, guesses nothing, and does not overwrite a draft.
+ 
+-The map page also recomputes all 72 exact-optimal coverage figures in the browser; all 72 matched the tables when checked on 13 Dec 2026.
++The map page also recomputes all 72 exact-optimal coverage figures in the browser; all 72 matched the tables when checked on 14 Dec 2026, with the network blocked.
++
++### OSM facility leads (14 Dec 2026)
++
++From one Overpass facility response (OSM data as of 2026-12-14), compared with the saved modelled stretch. These are OpenStreetMap pins, not visited, and **leads for a field check only**; none has been added to `candidate_sites.csv`. An area with nothing mapped is not proof that nothing is there.
+ 
++- 878 facilities in the bounding box: 440 hospital, 144 restaurant, 143 fuel, 74 fast_food, 36 cafe, 23 police, 10 services, 4 toll_booth, 4 rest_area.
++- 66 within 500 m of the modelled stretch: 23 fuel, 22 restaurant, 9 hospital, 5 fast_food, 4 cafe, 2 toll_booth, 1 services. No police station is mapped within 500 m.
++- 13 of the 66 are likely places already in `candidate_sites.csv`; 53 are not.
++- Nothing is mapped within 500 m along the southern 15 km (the Chilakaluripet end) in either direction.
++- In the stretches labelled here as the Guntur bypass gap, 7 distinct places are mapped that are not candidate sites: 4 fuel stations and 2 restaurants between northbound km 35 and 43, and 1 fuel station near km 47.
++
++Per-gap lists with names, types and coordinates are in `outputs/osm_facility_review/facilities_in_gaps.csv`.
++
+ ### Failure cases and open problems
+ 
+-- **No OSM facility list.** Both Overpass endpoints failed on both attempts on 13 Dec 2026 (one at capacity, one with a server error). `fetch-sites` and its NH16 centreline code have never run on live data, so there are no facility counts by type and no check of sites against an OSM centreline.
++- **No OSM centreline check.** The Overpass facility query succeeded once on 14 Dec 2026, but the road-ways query has failed on every attempt (13 and 14 Dec: one endpoint at capacity, the other with a server error). `fetch-sites` therefore never completed, its NH16 centreline and gap-fill code has never run on live data, and sites have not been checked against an OSM centreline. The facility review uses the saved facility response and the modelled stretch instead.
+ - **Northern alignment unconfirmed.** About 10 km has no NH16 ref in OpenStreetMap and is accepted pending the field check. An earlier route to Vijayawada city centre left the highway through Mangalagiri town and was rejected.
+ - **No crash-coverage result.** Three of six incidents have no pin, one is excluded, and the two routed pins are proxies. The crash-pin tables are a pipeline check only.
+ - **Site pins.** S17 and S02 snapped to other roads and are sensitivity_only. S26, S05 and S25 snapped to unnamed roads. S25 is about 280 m from the modelled stretch; S29 and S30 are about 1.5 km beyond its northern end.
+ - **Geocoding.** Nominatim returned nothing for six of the seven crash-location queries and nothing for "Kanaka Durga Varadhi, Vijayawada".
+ - **Environment.** The macOS system Python 3.9 cannot reach the OSRM server (TLS).
+-- **Map.** The page shows a message instead of the map when Leaflet cannot be loaded (no internet).
++- **Map.** Background tiles need a connection; offline, the page shows the corridor, sites and coverage on a plain background with a small note.
+ 
+ ### Field results
+ 
+@@ -222,7 +239,8 @@
+ - TODO(team): confirm or correct the Old NH16 Road alignment after the field check.
+ - TODO(team): measured journey times, if collected, next to the assumed scenario times.
+ - TODO(team): reviewed pins for D02, D03 and D04, and a better-supported pin for D06.
+-- TODO(team): rerun `fetch-sites` when Overpass is available and report the facility counts.
++- TODO(team): rerun `fetch-sites` when the Overpass road-ways query is available, to check sites against the OSM NH16 centreline.
++- TODO(team): field-check the OSM facility leads in `outputs/osm_facility_review/` before treating any as a candidate site.
+ 
+ ## 7. Demo and pitch links
+ 
+@@ -240,8 +258,8 @@
+ - Road data: © OpenStreetMap contributors, Open Database Licence (ODbL), <https://www.openstreetmap.org/copyright>.
+ - Routing: OSRM (Open Source Routing Machine), public demo server, <https://project-osrm.org/>.
+ - Geocoding: Nominatim, <https://nominatim.org/>.
+-- Map library: Leaflet, <https://leafletjs.com/>.
+-- Python libraries: pandas, NumPy, Requests, pytest.
++- Map library: Leaflet 1.9.4, BSD 2-Clause License, © 2010-2023 Volodymyr Agafonkin and © 2010-2011 CloudMade, <https://leafletjs.com/>. Bundled in `vendor/leaflet-1.9.4/` (downloaded once from unpkg on 14 Dec 2026; licence text and checksums are in that folder) and embedded in `outputs/map.html`.
++- Python libraries: pandas, NumPy, Requests, Pillow, pytest.
+ 
+ Candidate site pins come from the fuel companies' locator pages and one NHAI toll page:
+ 

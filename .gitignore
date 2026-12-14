@@ -1,0 +1,13 @@
+# Python environment and caches
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# macOS
+.DS_Store
+# Local editor/preview settings
+.claude/
+# Windows and Linux desktop files
+Thumbs.db
+desktop.ini
+*~

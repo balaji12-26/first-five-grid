@@ -1,0 +1,32 @@
+FIRST-FIVE GRID: CORRIDOR ROUTE CHECK (2026-12-13 20:52:54)
+MODELLED STRETCH: OSRM route geometry clipped between the points nearest candidate pins S17 and S30. NOT official NHAI chainage.
+Route ends: 'Ongole, Andhra Pradesh' and 'Benz Circle, Vijayawada' via the S30 candidate pin
+
+ACCEPTANCE: The northern ~10 km of the modelled stretch lacks an NH16 ref in OpenStreetMap. It was accepted on the basis of the road name, site positions and the tender's chainage range, pending field confirmation.
+Sample points on those steps are flagged: 'named Old NH16 Road, no NH16 ref tag; alignment to be confirmed in the field on 14 Dec'.
+
+NORTHBOUND (Ongole, Andhra Pradesh to Benz Circle, Vijayawada)
+  full OSRM route: 151.51 km; final modelled stretch (clipped at the point nearest S17, and at the point nearest S30 less any dropped end steps): 75.41 km
+  pin offsets from the final stretch: S17 1182 m, S30 1624 m
+  length on steps whose ref has an NH16 token: 64.89 km; accepted by road name with no NH16 ref: 10.15 km; on other steps: 0.37 km
+  end steps dropped (not NH16-ref, not accepted): step 11 name=Service Road 2.02 km; step 12 name=Service Road 0.43 km
+  S01 (Chinakakani) to the northern end, 9.38 km: 0.00 km on NH16-ref steps, 9.38 km accepted by name, 0.00 km on other roads -> PASS
+  steps named '...Main Road...' inside the stretch: none
+  nearest approach to the Chilakaluripet town-centre reference pin (D06 proxy, read only): 2300 m
+  STRETCHES NOT ON AN NH16-REF STEP (accepted-by-name steps are marked):
+    km 64.89-75.41 (10.52 km) from (16.397368, 80.547747) to (16.466255, 80.613469): name=- ref=- [other road] | name=Vijayawada - Mangalagiri Road -  Old NH16 Road ref=- [ACCEPTED by name]
+  sample points every 1 km: 76
+
+SOUTHBOUND (Benz Circle, Vijayawada to Ongole, Andhra Pradesh)
+  full OSRM route: 154.62 km; final modelled stretch (clipped at the point nearest S17, and at the point nearest S30 less any dropped end steps): 75.47 km
+  pin offsets from the final stretch: S17 1161 m, S30 1556 m
+  length on steps whose ref has an NH16 token: 65.19 km; accepted by road name with no NH16 ref: 10.28 km; on other steps: 0.00 km
+  end steps dropped (not NH16-ref, not accepted): step 5 name=Service Road 0.00 km; step 7 name=Service Road 1.30 km; step 8 name=Service Road 0.25 km
+  S01 (Chinakakani) to the northern end, 9.46 km: 0.00 km on NH16-ref steps, 9.46 km accepted by name, 0.00 km on other roads -> PASS
+  steps named '...Main Road...' inside the stretch: none
+  nearest approach to the Chilakaluripet town-centre reference pin (D06 proxy, read only): 2279 m
+  STRETCHES NOT ON AN NH16-REF STEP (accepted-by-name steps are marked):
+    km 0.00-10.28 (10.28 km) from (16.466783, 80.613839) to (16.399201, 80.550045): name=Vijayawada - Mangalagiri Road -  Old NH16 Road ref=- [ACCEPTED by name]
+  sample points every 1 km: 76
+
+Step refs/names come from OSRM's OpenStreetMap-based graph. They show what the route is tagged as, not a field check.

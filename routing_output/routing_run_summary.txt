@@ -1,0 +1,18 @@
+FIRST-FIVE GRID — OSRM ROUTING RUN SUMMARY
+Run time (local): 2026-12-13 20:53:02
+Routing engine: https://router.project-osrm.org (OSRM driving profile)
+Candidate sites with coordinates sent to router: 14
+Demand points with coordinates sent to router: 2 of 6
+Demand points pending coordinates: 3 (D02, D03, D04)
+Demand points excluded from the main sample by route_use: 1 (D05)
+Routable site-demand pairs: 28 of 28
+Endpoints snapping >150 m from input coordinate: 0
+
+INTERPRETATION LIMITS
+1. OSRM provides estimated driving routes on its OpenStreetMap-based graph; it is not a live-traffic or emergency-vehicle model.
+2. Route results end at the supplied or reviewed reference pins. For approximate crash references, these are journeys to proxies, not to verified crash sites.
+3. Site coordinates are not proof of legal highway access, current operation, night staffing, training, willingness, or actual responder-post readiness.
+4. All scenario columns are ASSUMPTIONS, not measurements. assumed_scenario_osrm_car_time_plus_1min_delay_min = OSRM car-profile road time + assumed 1 min departure delay. assumed_scenario_two_wheeler_45kmh_plus_3min_delay_min = OSRM road distance at an assumed 45 km/h two-wheeler average + assumed 3 min departure delay. assumed_sensitivity_two_wheeler_60kmh_plus_2min_delay_min = sensitivity: OSRM road distance at an assumed 60 km/h two-wheeler average + assumed 2 min departure delay. Keep road_travel_time_min separate.
+5. The returned matrix does not establish actual arrival, delivery of first aid, or lives saved.
+6. Review routing_snap_audit.csv and pending_demand_points.csv before any optimisation. Investigate every snap warning.
+7. OSM data © OpenStreetMap contributors, ODbL. Respect OSRM demo-server usage limits.

@@ -1,0 +1,27 @@
+FIRST-FIVE GRID: CORRIDOR ROUTE CHECK (2026-12-13 20:49:37)
+MODELLED STRETCH: OSRM route geometry clipped between the points nearest candidate pins S17 and S30. NOT official NHAI chainage.
+Route ends: 'Ongole, Andhra Pradesh' and 'Benz Circle, Vijayawada' via the S30 candidate pin
+
+NORTHBOUND (Ongole, Andhra Pradesh to Benz Circle, Vijayawada)
+  full OSRM route: 151.51 km; modelled stretch between points nearest S17 and S30: 77.87 km
+  pin offsets from this route: S17 1183 m, S30 23 m
+  length on steps whose ref has an NH16 token: 64.89 km; on other steps: 12.98 km
+  S01 (Chinakakani) to S30 clip point, 11.84 km: 0.00 km on NH16-ref steps, 11.84 km not -> FAIL
+  steps named '...Main Road...' inside the stretch: none
+  nearest approach to the Chilakaluripet town-centre reference pin (D06 proxy, read only): 2300 m
+  STRETCHES NOT ON AN NH16-REF STEP:
+    km 64.89-77.87 (12.98 km) from (16.397368, 80.547747) to (16.480213, 80.617916): name=- ref=- | name=Vijayawada - Mangalagiri Road -  Old NH16 Road ref=- | name=Service Road ref=-
+  sample points every 1 km: 78
+
+SOUTHBOUND (Benz Circle, Vijayawada to Ongole, Andhra Pradesh)
+  full OSRM route: 154.62 km; modelled stretch between points nearest S17 and S30: 77.02 km
+  pin offsets from this route: S17 1162 m, S30 23 m
+  length on steps whose ref has an NH16 token: 65.19 km; on other steps: 11.84 km
+  S01 (Chinakakani) to S30 clip point, 11.01 km: 0.00 km on NH16-ref steps, 11.01 km not -> FAIL
+  steps named '...Main Road...' inside the stretch: none
+  nearest approach to the Chilakaluripet town-centre reference pin (D06 proxy, read only): 2279 m
+  STRETCHES NOT ON AN NH16-REF STEP:
+    km 0.00-11.84 (11.84 km) from (16.480213, 80.617916) to (16.399201, 80.550045): name=Service Road ref=- | name=Vijayawada - Mangalagiri Road -  Old NH16 Road ref=-
+  sample points every 1 km: 78
+
+Step refs/names come from OSRM's OpenStreetMap-based graph. They show what the route is tagged as, not a field check.

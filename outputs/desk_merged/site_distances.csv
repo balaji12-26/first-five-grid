@@ -1,0 +1,61 @@
+site_id,name,facility_type,provenance,distance_to_modelled_stretch_m,nearest_point_northbound_km,nearest_point_southbound_km,model_use,model_use_reason,status
+S17,HPCL Sri Joolaganty Oil Corporation (Boppudi),fuel,candidate_sites.csv + round5 register,1161.3,0.0,75.47,sensitivity_only,sensitivity_only in candidate_sites.csv | more than 300 m from the modelled stretch (1161 m),unverified desk candidate; not visited
+F001,Jio-bp Chinna Pasumarru (NH 16 near Milestone 360/600),fuel,round5 register,1605.1,0.65,74.78,sensitivity_only,more than 300 m from the modelled stretch (1605 m),unverified desk candidate; not visited
+S28,HPCL Fuel Xpress (Thimmapuram),fuel,round5 register,41.3,11.95,63.55,main,,unverified desk candidate; not visited
+S27,HPCL Galaxy Filling (Timmapuram Cross Road),fuel,round5 register,516.6,13.27,62.26,sensitivity_only,register note says sensitivity only | more than 300 m from the modelled stretch (517 m),unverified desk candidate; not visited
+S26,HPCL Sri Sai Karthik Highway Energy (Jaggapuram),fuel,candidate_sites.csv + round5 register,48.4,15.36,60.13,main,,unverified desk candidate; not visited
+OSM_n11021322181,unnamed fuel (node/11021322181),fuel,OSM pin (Overpass 2026-12-14),48.5,18.59,56.92,main,,unverified desk candidate; not visited
+S14,HPCL V Seetharamaiah & Sons (Nadimpalem),fuel,candidate_sites.csv + round5 register + OSM pin (Overpass 2026-12-14),15.7,21.43,54.08,main,,unverified desk candidate; not visited
+S24,HPCL Yalamanchili Fuels (Chinakondrupadu),fuel,candidate_sites.csv + round5 register + OSM pin (Overpass 2026-12-14),48.3,28.55,46.94,main,,unverified desk candidate; not visited
+S23,HPCL Highway Fuel Filling Station (Yanamadala),fuel,candidate_sites.csv + round5 register + OSM pin (Overpass 2026-12-14),24.0,30.07,45.42,main,,unverified desk candidate; not visited
+OSM_n12001964908,Zamindar Dhaba,restaurant,OSM pin (Overpass 2026-12-14),66.4,38.72,36.79,main,,unverified desk candidate; not visited
+OSM_n12001964907,HP,fuel,OSM pin (Overpass 2026-12-14),50.1,39.48,36.04,main,,unverified desk candidate; not visited
+S35,HPCL Sri Sri Sri Venkateswara Oil Co (Nallapadu Road Ankireddypalem),fuel,round5 register,1511.0,39.51,36.03,sensitivity_only,more than 300 m from the modelled stretch (1511 m),unverified desk candidate; not visited
+OSM_w1545312590,Nayara,fuel,OSM pin (Overpass 2026-12-14),424.8,39.95,35.57,sensitivity_only,more than 300 m from the modelled stretch (425 m),unverified desk candidate; not visited
+S34,IndianOil Aaradhya Fuels (Sy 65/A Etukuru),fuel,round5 register,1987.7,42.29,33.2,sensitivity_only,more than 300 m from the modelled stretch (1988 m),unverified desk candidate; not visited
+OSM_n12211815776,Arunachalam Bharat Petroleums PETROL BUNK,fuel,OSM pin (Overpass 2026-12-14),273.1,42.86,32.66,main,,unverified desk candidate; not visited
+OSM_n12001851673,Lakshmi Madhavi Hotel,restaurant,OSM pin (Overpass 2026-12-14),34.0,43.03,32.48,main,,unverified desk candidate; not visited
+OSM_n12001851674,Indian Oil,fuel,OSM pin (Overpass 2026-12-14),480.5,43.26,32.25,sensitivity_only,more than 300 m from the modelled stretch (480 m),unverified desk candidate; not visited
+S13,IndianOil Nallacheruvu,fuel,round5 register,758.7,43.33,32.18,sensitivity_only,more than 300 m from the modelled stretch (759 m),unverified desk candidate; not visited
+OSM_n11696444323,Bharat Petroleum,fuel,OSM pin (Overpass 2026-12-14),48.9,43.62,31.89,main,,unverified desk candidate; not visited
+S33,IndianOil Sree Sai Madhava Fuels (Ankireddypalem Y Junction),fuel,candidate_sites.csv + round5 register + OSM pin (Overpass 2026-12-14),50.8,46.69,28.82,main,,unverified desk candidate; not visited
+OSM_n11696419455,Indian Oil,fuel,OSM pin (Overpass 2026-12-14),66.6,46.94,28.56,main,,unverified desk candidate; not visited
+S12,HPCL Hima Petrol & Diesel Station (Budampadu),fuel,candidate_sites.csv + round5 register + OSM pin (Overpass 2026-12-14),38.1,47.04,28.46,main,,unverified desk candidate; not visited
+OSM_n11696441486,Indian Oil,fuel,OSM pin (Overpass 2026-12-14),64.8,52.79,22.7,main,,unverified desk candidate; not visited
+S09,IndianOil M.R.S. Filling Station (Agathavarappadu),fuel,candidate_sites.csv + round5 register + OSM pin (Overpass 2026-12-14),43.0,53.02,22.47,main,,unverified desk candidate; not visited
+S08,HPCL Sarma Service Station (Pedakakani),fuel,candidate_sites.csv + round5 register + OSM pin (Overpass 2026-12-14),34.3,55.11,20.38,main,,unverified desk candidate; not visited
+OSM_n5036963298,Bharat Petroleum,fuel,OSM pin (Overpass 2026-12-14),50.9,58.48,17.02,main,,unverified desk candidate; not visited
+OSM_n11687227893,NR Dhaba Restaurant,restaurant,OSM pin (Overpass 2026-12-14),41.2,60.45,15.05,main,,unverified desk candidate; not visited
+OSM_n11687227896,Amalobhavi,restaurant,OSM pin (Overpass 2026-12-14),40.5,61.32,14.18,main,,unverified desk candidate; not visited
+OSM_n11687227899,Celebrations Restaurant,restaurant,OSM pin (Overpass 2026-12-14),41.4,61.87,13.63,main,,unverified desk candidate; not visited
+S21,IndianOil outlet 230245 (Namburu Road),fuel,round5 register,1301.2,62.24,13.26,sensitivity_only,more than 300 m from the modelled stretch (1301 m),unverified desk candidate; not visited
+S05,Kaza Toll Plaza,toll plaza,candidate_sites.csv + round5 register,5.0,62.84,12.65,main,,unverified desk candidate; not visited
+OSM_n13606201676,Babai Hotel,restaurant,OSM pin (Overpass 2026-12-14),18.4,63.29,12.2,main,,unverified desk candidate; not visited
+OSM_n13606191477,Hello Idly,restaurant,OSM pin (Overpass 2026-12-14),24.5,63.32,12.17,main,,unverified desk candidate; not visited
+OSM_n13606177869,Bismillah Biryani,restaurant,OSM pin (Overpass 2026-12-14),18.1,63.35,12.15,main,,unverified desk candidate; not visited
+OSM_n13751962701,unnamed restaurant (node/13751962701),restaurant,OSM pin (Overpass 2026-12-14),31.1,65.04,10.45,main,,unverified desk candidate; not visited
+S01,IndianOil Kdlow Acco (Chinakakani),fuel,candidate_sites.csv + round5 register + OSM pin (Overpass 2026-12-14),79.9,66.03,9.46,main,,unverified desk candidate; not visited
+OSM_n11687250229,Hotel Surya,restaurant,OSM pin (Overpass 2026-12-14),56.2,66.93,8.57,main,,unverified desk candidate; not visited
+OSM_n1725187814,New Misra Dhaba Hotel,restaurant,OSM pin (Overpass 2026-12-14),45.6,67.0,8.5,main,,unverified desk candidate; not visited
+S02,HPCL Kalyani Filling Station (Chinakakani),fuel,candidate_sites.csv + round5 register + OSM pin (Overpass 2026-12-14),147.4,67.18,8.32,sensitivity_only,sensitivity_only in candidate_sites.csv,unverified desk candidate; not visited
+OSM_n11585567662,Sir royal Dawat,restaurant,OSM pin (Overpass 2026-12-14),247.2,67.22,8.27,main,,unverified desk candidate; not visited
+OSM_w1327394748,unnamed restaurant (way/1327394748),restaurant,OSM pin (Overpass 2026-12-14),260.6,67.23,8.27,main,,unverified desk candidate; not visited
+OSM_w1327394702,unnamed restaurant (way/1327394702),restaurant,OSM pin (Overpass 2026-12-14),442.3,67.54,7.95,sensitivity_only,more than 300 m from the modelled stretch (442 m),unverified desk candidate; not visited
+OSM_w1327394700,unnamed restaurant (way/1327394700),restaurant,OSM pin (Overpass 2026-12-14),491.3,67.6,7.9,sensitivity_only,more than 300 m from the modelled stretch (491 m),unverified desk candidate; not visited
+OSM_n11585567660,Alfa Arabian Restaurant,restaurant,OSM pin (Overpass 2026-12-14),466.7,67.6,7.89,sensitivity_only,more than 300 m from the modelled stretch (467 m),unverified desk candidate; not visited
+OSM_n11687250235,Baba Ram Dev Dhaba,restaurant,OSM pin (Overpass 2026-12-14),49.1,69.19,6.3,main,,unverified desk candidate; not visited
+OSM_n11613022194,Bharat Petroleum,fuel,OSM pin (Overpass 2026-12-14),65.2,69.25,6.24,main,,unverified desk candidate; not visited
+OSM_n11586858992,Saregama Restaurent And Lodge,restaurant,OSM pin (Overpass 2026-12-14),81.3,69.46,6.03,main,,unverified desk candidate; not visited
+F014,IndianOil Mangalagiri Bypass (Lock T1-315/6 D No 117),fuel,round5 register + OSM pin (Overpass 2026-12-14),55.6,69.47,6.01,sensitivity_only,coordinates are approximate (register note); sensitivity_only whatever its distance,unverified desk candidate; not visited
+S25,HPCL Venkatakanakadurgavinay Filling Station (Mangalagiri),fuel,candidate_sites.csv + round5 register + OSM pin (Overpass 2026-12-14),274.3,69.52,5.97,main,,unverified desk candidate; not visited
+OSM_n11586875123,Hotel Bhageeradha,restaurant,OSM pin (Overpass 2026-12-14),132.2,69.53,5.96,main,,unverified desk candidate; not visited
+OSM_n5310040239,Chinmai restaurent,restaurant,OSM pin (Overpass 2026-12-14),57.8,69.54,5.95,main,,unverified desk candidate; not visited
+S22,IndianOil Paanakaala Lakshmi Narasimha (Pedavadlapudi),fuel,round5 register,1802.6,69.77,5.71,sensitivity_only,more than 300 m from the modelled stretch (1803 m),unverified desk candidate; not visited
+S03,IndianOil Reliance Petroleums (Mangalagiri),fuel,candidate_sites.csv + round5 register + OSM pin (Overpass 2026-12-14),27.8,70.38,5.11,main,,unverified desk candidate; not visited
+OSM_n5036962989,HP,fuel,OSM pin (Overpass 2026-12-14),56.9,72.41,3.08,main,,unverified desk candidate; not visited
+S32,HPCL HP Service Centre COCO (Mangalagiri Road Tadepalle),fuel,round5 register,1874.3,74.9,0.58,sensitivity_only,more than 300 m from the modelled stretch (1874 m),unverified desk candidate; not visited
+OSM_n5648587423,Sri Durga Bhavani Tiffin Centre,restaurant,OSM pin (Overpass 2026-12-14),458.0,75.29,0.2,sensitivity_only,more than 300 m from the modelled stretch (458 m),unverified desk candidate; not visited
+OSM_n12672653889,Mishra family dhaba,restaurant,OSM pin (Overpass 2026-12-14),59.4,75.36,0.11,main,,unverified desk candidate; not visited
+S29,HPCL Gopu Filling Station (Tadepalli),fuel,candidate_sites.csv + round5 register,1518.5,75.41,0.0,main,,unverified desk candidate; not visited
+S30,IndianOil Lucky Enterprises (Tadepalli),fuel,candidate_sites.csv + round5 register,1556.1,75.41,0.0,main,,unverified desk candidate; not visited
+S31,HPCL Radhakrishna Service Station (near Undavalli Centre),fuel,round5 register,2934.2,75.41,0.0,sensitivity_only,more than 300 m from the modelled stretch (2934 m),unverified desk candidate; not visited

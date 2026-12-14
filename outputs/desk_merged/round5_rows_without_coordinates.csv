@@ -1,0 +1,28 @@
+site_id,name,facility_type,latitude,longitude,source_url,opening_hours_listed,notes
+S04,HPCL Vijaya Durga Petrol Bunk (Sy No 372 Vaddeswaram),fuel,,,https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-vijaya-durga-petrol-bunk-petrol-pump-vaddeswaram-guntur-481585/Home,,No coordinates; aggregator text says Mangalagiri bypass NH16
+S06,Chinmaya Family Restaurant (NH 16 service road Mangalagiri),restaurant,,,,,No coordinates; no source URL recorded
+S07,Bharat Petroleum Koppuravuru (NH-5),fuel,,,http://www.onefivenine.com/india/Listing/Town/petrolpumps/Guntur/Pedakakani,,No coordinates; possible duplicate of F013
+S10,Indian Oil Lock No T1/470/1/2 (Agatha Varappadu),fuel,,,,,No coordinates; possible duplicate of S09 / F009 / S37
+S11,Bharat Petroleum Kothapeta / Indira Auto Nagar,fuel,,,,,No coordinates; possible duplicate of F007
+S15,Ruchi Family and Garden Restaurant (Nadimpalem),restaurant,,,,,No coordinates; no source URL recorded
+S16,HP Petrol Pump Nadimpalem Edlapadu 522233,fuel,,,,,No coordinates; possible duplicate of S14 or S26
+S18,Gori Sankara restaurant (NH16 Chilakaluripet),restaurant,,,https://yappe.in/andhra-pradesh/chilakaluripet/restaurant,,No coordinates; alignment unresolved
+S19,Sri Surya Family Restaurant (Venugonda Chilakaluripet),restaurant,,,https://narasaraopeta.idbf.in/restaurant,,No coordinates; alignment unresolved
+S20,NAWAB'S biryani (NH16 Chilakaluripet),restaurant,,,https://yappe.in/andhra-pradesh/chilakaluripet/restaurant,,No coordinates; alignment unresolved
+S36,IOCL Shri Krishna Service Station Adhoc COCO (Tadepalli service road),fuel,,,https://www.cardekho.com/fuel-stations/guntur,06:00 AM-10:00 PM,No coordinates; aggregator listing
+S37,IndianOil Dhanshek Petro Products (B 43 NH 5 Agatha Varappadu),fuel,,,"https://locator.iocl.com/?page=3&search=Etukuru+Road,+Guntur,+522017",Open until 10:00 PM,No coordinates; possible duplicate of S10 / F009
+F002,Bharat Petroleum NH 16 Murikipudi Village Chilakaluripet,fuel,,,https://www.mappls.com/place-petrol-pump-near-village+secretariat+thathapudi?%40zdata=MTYuMDMzMjg4KzgwLjEyNjQ4OSsxNysrcGV0cm9sLXB1bXArZWw%3Ded,,No coordinates; may lie south of km 355
+F003,Vijaya Sai Family Dhaba (NH 16 opp CR Polytechnic Ganapavaram),dhaba,,,https://in.placedigger.com/vijaya-sai-family-dhaba253921462.html,,No coordinates; bypass frontage likely but unresolved
+F004,BPCL Lucky Petro Plaza (Sy No 193/C Guntur-Chilakaluripet NH-16),fuel,,,https://www.scribd.com/document/431296150/Fuel-Redemption-Available-Ro-List,,No coordinates; 2018 list; segment inferred from PIN 522616
+F005,IndianOil Janatha Filling Station (near RTC bus stand Chilakaluripet),fuel,,,http://www.onefivenine.com/india/Listing/Town/petrolpumps/Guntur/Chilakaluripet,,No coordinates; old town alignment inferred
+F006,BPCL Anjali Filling Station (Pedakakani),fuel,,,http://www.onefivenine.com/india/Listing/Town/petrolpumps/Guntur/Pedakakani,,No coordinates; alignment unresolved
+F007,Bharat Petroleum Vijayawada Guntur Expressway (Indira Auto Nagar),fuel,,,http://www.onefivenine.com/india/Listing/Town/petrolpumps/Guntur/Pedakakani,,No coordinates; possible duplicate of S11
+F008,Nayara Petrol Pump (Auto Nagar Guntur),fuel,,,"https://www.mappls.com/place-petrol-pump-near-sri+durga+function+hall+pedakakani,guntur,andhra+pradesh+guntur,+fgl2gw?%40zdata=MTYuMzM2MDIzKzgwLjQ5ODc5NCsxNysrcGV0cm9sLXB1bXArZWw%3Ded",,No coordinates; listed 1.9 km from pin 16.336023 80.498794
+F009,IndianOil Survey No 195 & 196/C2 (Agathavarappadu Pedakakani),fuel,,,,,No coordinates; Mappls snippet with URL not recorded; possible duplicate of S09 / S10 / S37
+F010,HP Petrol Pump Survey No 131-1 A 2 (Agathavarappadu near Indira Coop Society),fuel,,,,,No coordinates; Mappls snippet with URL not recorded; may be on an Autonagar internal road
+F011,Jio-bp Reliance Petroleum (Mangalagiri Road Gaddipadu),fuel,,,https://mobilitystation.jiobp.com/reliance-petroleum-petrol-pump-gaddipadu-guntur-251492/Home,Open 24 Hours,Only latitude 16.3192818 recovered; longitude not available; connecting road
+F012,Shell Pedakakani,fuel,,,https://www.easyfind.in/bharat-petroleum-guntur-p3470073,,No coordinates; listing name only
+F013,BPCL CHL Narasimham and Company (National Highway 5 Mangalagiri),fuel,,,,,No coordinates; Justdial snippet with URL not recorded; possible duplicate of S07
+F015,HPCL Sriram Autocare (Old Trunk Road Mangalagiri),fuel,,,https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-sri-ram-auto-care-petrol-pump-mangalagiri-guntur-394919/Home,,No coordinates; old town road
+F016,IndianOil Lock No 359 (Gole Market Mangalagiri),fuel,,,,,No coordinates; Mappls snippet with URL not recorded; town road
+F017,HPCL Petro Express (Mangalagiri-Tenali Highway Pedavalapudi),fuel,,,https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-hsd-petro-express-petrol-pump-pedavalapudi-guntur-393702/Home,,No coordinates; connecting road

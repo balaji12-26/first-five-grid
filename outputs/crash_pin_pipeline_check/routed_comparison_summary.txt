@@ -1,0 +1,11 @@
+FIRST-FIVE GRID — ROUTED PLACEMENT COMPARISON
+Dataset: PARTIAL ROUTED REFERENCE-PIN SAMPLE (2 of 6 incident rows have routable coordinates)
+Candidates: 14 mapped candidate pins; site operational readiness unverified.
+Routed incidents: 2 of 6 source incident rows.
+Primary objective: maximize number of incident records covered.
+Secondary descriptor: reported-death weights among covered incident records.
+The death weights are not a measure of how many people would be reached or saved.
+MCLP is expected to tie greedy on some/small instances; report ties as ties.
+Evenly-spaced placement uses provisional pos_km and should be treated as an approximate baseline.
+Coverage threshold uses OSRM road travel time plus a fixed assumed one-minute pre-departure delay.
+This is modelled reachability to supplied coordinates, not actual response performance.

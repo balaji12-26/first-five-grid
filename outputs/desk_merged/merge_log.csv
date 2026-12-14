@@ -1,0 +1,39 @@
+action,kept_site_id,other_record,type,distance_m,detail
+SAME SITE_ID,S01,register S01,fuel,0.0,same record in both files; coordinates agree
+SAME SITE_ID,S02,register S02,fuel,0.0,same record in both files; coordinates agree
+SAME SITE_ID,S03,register S03,fuel,0.0,same record in both files; coordinates agree
+SAME SITE_ID,S05,register S05,toll,0.0,same record in both files; coordinates agree
+SAME SITE_ID,S08,register S08,fuel,0.0,same record in both files; coordinates agree
+SAME SITE_ID,S09,register S09,fuel,0.0,same record in both files; coordinates agree
+SAME SITE_ID,S12,register S12,fuel,0.0,same record in both files; coordinates agree
+SAME SITE_ID,S14,register S14,fuel,0.0,same record in both files; coordinates agree
+SAME SITE_ID,S17,register S17,fuel,0.0,same record in both files; coordinates agree
+SAME SITE_ID,S23,register S23,fuel,0.0,same record in both files; coordinates agree
+SAME SITE_ID,S24,register S24,fuel,0.0,same record in both files; coordinates agree
+"SAME SITE_ID, COORDINATE CONFLICT",S25,register S25,fuel,144.8,register pair 16.42893017 80.57412714 recorded in the note; candidate_sites.csv coordinates kept
+SAME SITE_ID,S26,register S26,fuel,0.0,same record in both files; coordinates agree
+SAME SITE_ID,S29,register S29,fuel,0.0,same record in both files; coordinates agree
+SAME SITE_ID,S30,register S30,fuel,0.0,same record in both files; coordinates agree
+SAME SITE_ID,S33,register S33,fuel,0.0,same record in both files; coordinates agree
+MERGED (same type within 150 m),S14,OSM node/11021322180 (HP),fuel,22.3,OSM pin at 16.1922535 80.266018; kept S14 coordinates
+MERGED (same type within 150 m),S24,OSM node/11693169553 (HP),fuel,7.5,OSM pin at 16.2328831 80.3166039; kept S24 coordinates
+MERGED (same type within 150 m),S23,OSM node/11693169552 (HP),fuel,13.9,OSM pin at 16.2426716 80.3267481; kept S23 coordinates
+MERGED (same type within 150 m),S33,OSM node/11696419454 (Indian Oil),fuel,79.0,OSM pin at 16.270084 80.4669703; kept S33 coordinates
+MERGED (same type within 150 m),S12,OSM node/5030747429 (HP),fuel,29.9,OSM pin at 16.2701845 80.4694045; kept S12 coordinates
+MERGED (same type within 150 m),S09,OSM node/11693230154 (Indian Oil),fuel,13.6,OSM pin at 16.3175218 80.4841779; kept S09 coordinates
+MERGED (same type within 150 m),S08,OSM node/11693230152 (HP),fuel,8.1,OSM pin at 16.3352875 80.4885159; kept S08 coordinates
+MERGED (same type within 150 m),S01,OSM node/11687250226 (Indian Oil),fuel,10.4,OSM pin at 16.4057706 80.5534783; kept S01 coordinates
+MERGED (same type within 150 m),S02,OSM node/11585567663 (HP),fuel,74.1,OSM pin at 16.4137257 80.5597806; kept S02 coordinates
+MERGED (same type within 150 m),S25,OSM node/8389241382 (unnamed),fuel,7.5,OSM pin at 16.4283105 80.575326; kept S25 coordinates
+MERGED (same type within 150 m),F014,OSM node/8389268533 (Indian Oil),fuel,62.7,OSM pin at 16.4271851 80.5768997; kept F014 coordinates
+MERGED (same type within 150 m),S03,OSM node/5036963677 (Indian Oil),fuel,134.4,OSM pin at 16.4312796 80.5826793; kept S03 coordinates
+KEPT SEPARATE,S29,S30,fuel,89.0,same source lists both; two records from one source are not merged
+KEPT SEPARATE,OSM_n13606201676,OSM_n13606191477,restaurant,32.6,same source lists both; two records from one source are not merged
+KEPT SEPARATE,OSM_n13606201676,OSM_n13606177869,restaurant,55.2,same source lists both; two records from one source are not merged
+KEPT SEPARATE,OSM_n13606191477,OSM_n13606177869,restaurant,24.1,same source lists both; two records from one source are not merged
+KEPT SEPARATE,OSM_n11687250229,OSM_n1725187814,restaurant,135.8,same source lists both; two records from one source are not merged
+KEPT SEPARATE,OSM_n11585567662,OSM_w1327394748,restaurant,13.7,same source lists both; two records from one source are not merged
+KEPT SEPARATE,OSM_w1327394702,OSM_w1327394700,restaurant,74.0,same source lists both; two records from one source are not merged
+KEPT SEPARATE,OSM_w1327394702,OSM_n11585567660,restaurant,67.7,same source lists both; two records from one source are not merged
+KEPT SEPARATE,OSM_w1327394700,OSM_n11585567660,restaurant,25.7,same source lists both; two records from one source are not merged
+KEPT SEPARATE,OSM_n11586858992,OSM_n11586875123,restaurant,91.0,same source lists both; two records from one source are not merged

@@ -1,0 +1,6 @@
+Leaflet 1.9.4 (https://leafletjs.com), BSD 2-Clause License (see LICENSE in this folder).
+Downloaded once on 2026-12-14 from https://unpkg.com/leaflet@1.9.4/ (dist/leaflet.js, dist/leaflet.css, dist/images/*.png, LICENSE).
+SHA-256 (base64), equal to the integrity values published for this release:
+  leaflet.js   20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=
+  leaflet.css  p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=
+build_map.py embeds leaflet.js, leaflet.css and the images into outputs/map.html, so the page needs no CDN.

@@ -1,0 +1,607 @@
+--- a/run_osm_routing.py
++++ b/run_osm_routing.py
+@@ -26,9 +26,20 @@
+     "https://overpass-api.de/api/interpreter",
+     "https://overpass.kumi.systems/api/interpreter",
+ ]
+-USER_AGENT = "FirstFiveGridStudentResearch/1.0 (road-safety-hackathon; contact: YOUR_EMAIL_HERE)"
++USER_AGENT = "FirstFiveGridStudentResearch/1.0 (road-safety-hackathon; contact: 23jr1a4250@gmail.com)"
+ NH16_CENTRELINE_BUFFER_M = 500.0
+-NH16_REF_RE = re.compile(r"^NH\s?16$", re.IGNORECASE)
++NH16_REF_RE = re.compile(r"^NH[\s-]?16$", re.IGNORECASE)
++NH_TOKEN_RE = re.compile(r"^NH[\s-]?(\d+[A-Z]*)$", re.IGNORECASE)
++CENTRELINE_GAP_M = 1000.0          # report and fill centreline gaps longer than this
++GAP_FILL_LATERAL_M = 5000.0        # gap-fill ways must lie within this distance of the candidate-pin axis
++SERVICE_ROAD_NEAR_CENTRELINE_M = 80.0
++SITE_ON_CORRIDOR_M = 100.0
++TWO_WHEELER_SPEED_KMH = 45.0       # ASSUMPTION, not measured
++TWO_WHEELER_DEPARTURE_DELAY_MIN = 3.0  # ASSUMPTION, not measured
++CAR_DEPARTURE_DELAY_MIN = 1.0      # ASSUMPTION, not measured
++COL_CAR = "assumed_scenario_osrm_car_time_plus_1min_delay_min"
++COL_TWO_WHEELER = "assumed_scenario_two_wheeler_45kmh_plus_3min_delay_min"
++PHONE_KEY_RE = re.compile(r"phone|mobile|whatsapp|fax|telephone", re.IGNORECASE)
+ REJECT_STATUSES = {403, 429, 509}
+ 
+ 
+@@ -54,13 +65,36 @@
+         body, is_json = resp.json(), True
+     except ValueError:
+         body, is_json = resp.text, False
++    n_redacted = strip_phone_keys(body) if is_json else 0
+     envelope = {"service": service, "label": str(label), "request_url": resp.url, "request_body": request_body,
+                 "http_status": resp.status_code, "saved_at_local": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)),
+-                "response_is_json": is_json, "response": body}
++                "response_is_json": is_json,
++                "phone_fields_removed_before_saving": n_redacted,
++                "redaction_note": "phone/mobile/whatsapp/fax tag values are never written to disk; response otherwise unmodified",
++                "response": body}
+     path.write_text(json.dumps(envelope, ensure_ascii=False), encoding="utf-8")
+     return path
+ 
+ 
++def strip_phone_keys(obj: Any) -> int:
++    """Delete any phone-like key (phone, contact:mobile, whatsapp, fax, ...) in place; return how many were removed."""
++    n = 0
++    if isinstance(obj, dict):
++        for k in [k for k in obj if PHONE_KEY_RE.search(str(k))]:
++            del obj[k]; n += 1
++        for v in obj.values():
++            n += strip_phone_keys(v)
++    elif isinstance(obj, list):
++        for v in obj:
++            n += strip_phone_keys(v)
++    return n
++
++
++def read_text_csv(path: Path) -> pd.DataFrame:
++    """Read a CSV with every cell as text and blanks as '' (no NaN, so no fillna needed)."""
++    return pd.read_csv(path, dtype=str, keep_default_na=False)
++
++
+ def stop_if_rejected(resp: requests.Response, service: str) -> None:
+     if resp.status_code in REJECT_STATUSES:
+         raise PublicServerRejected(
+@@ -123,7 +157,7 @@
+     qpath = data_dir / "geocode_queries.csv"
+     if not qpath.exists():
+         raise FileNotFoundError(f"Missing {qpath}")
+-    queries = pd.read_csv(qpath).fillna("")
++    queries = read_text_csv(qpath)
+     s = session()
+     records: list[dict[str, Any]] = []
+     cache: dict[str, Any] = {}
+@@ -209,34 +243,171 @@
+     if len(xy) == 1:
+         return math.hypot(px-xy[0][0], py-xy[0][1])
+     return min(point_segment_dist(px, py, *xy[i], *xy[i+1]) for i in range(len(xy)-1))
++
++
++def ref_tokens(ref: Any) -> list[str]:
++    """Split an OSM ref such as 'NH16;AH45' into its tokens."""
++    return [p.strip() for p in re.split(r"[;,/]", str(ref or "")) if p.strip()]
+ 
+ 
+ def is_nh16_ref(ref: Any) -> bool:
+-    """True only if one ref value is exactly NH16 / NH 16 (not NH516, NH544D, NH216, ...)."""
+-    return any(NH16_REF_RE.match(part.strip()) for part in re.split(r"[;,/]", str(ref or "")))
++    """True if any token of the ref is NH16 / NH 16 / NH-16 (so 'NH16;AH45' matches; NH516, NH544D, NH216 do not)."""
++    return any(NH16_REF_RE.match(t) for t in ref_tokens(ref))
+ 
+ 
+-def nh16_centreline_segments(road_payload: dict[str, Any], lat0: float, lon0: float) -> np.ndarray:
+-    """Segments (ax, ay, bx, by) in local metres for ways whose ref is exactly NH16 / NH 16."""
+-    segs = []
+-    for e in road_payload.get("elements", []):
+-        if e.get("type") != "way" or not is_nh16_ref(e.get("tags", {}).get("ref", "")):
+-            continue
+-        pts = [latlon_to_xy(p["lat"], p["lon"], lat0, lon0) for p in (e.get("geometry") or []) if "lat" in p and "lon" in p]
+-        segs.extend((*pts[i], *pts[i + 1]) for i in range(len(pts) - 1))
+-    return np.asarray(segs, dtype=float).reshape(-1, 4)
++def has_other_nh_ref(ref: Any) -> bool:
++    """True if the ref names a different national highway (NH5 is the old number of NH16 and is not 'other')."""
++    for t in ref_tokens(ref):
++        m = NH_TOKEN_RE.match(t)
++        if m and m.group(1).upper() not in ("16", "5"):
++            return True
++    return False
+ 
+ 
+-def distance_to_segments_m(px: float, py: float, segs: np.ndarray) -> float:
++def xy_to_latlon(x: float, y: float, lat0: float, lon0: float) -> tuple[float, float]:
++    r = 6371000.0
++    return lat0 + math.degrees(y / r), lon0 + math.degrees(x / (r * math.cos(math.radians(lat0))))
++
++
++def way_xy(e: dict[str, Any], lat0: float, lon0: float) -> np.ndarray:
++    pts = [latlon_to_xy(p["lat"], p["lon"], lat0, lon0) for p in (e.get("geometry") or []) if "lat" in p and "lon" in p]
++    return np.asarray(pts, dtype=float).reshape(-1, 2)
++
++
++def merge_intervals(iv: list[tuple[float, float]]) -> list[list[float]]:
++    out: list[list[float]] = []
++    for a, b in sorted(iv):
++        if out and a <= out[-1][1]:
++            out[-1][1] = max(out[-1][1], b)
++        else:
++            out.append([a, b])
++    return out
++
++
++def uncovered_intervals(iv: list[tuple[float, float]], lo: float, hi: float) -> list[tuple[float, float]]:
++    gaps, cur = [], lo
++    for a, b in merge_intervals(iv):
++        if b <= lo or a >= hi:
++            continue
++        if a > cur:
++            gaps.append((cur, a))
++        cur = max(cur, b)
++    if cur < hi:
++        gaps.append((cur, hi))
++    return gaps
++
++
++def nearest_segment(px: float, py: float, segs: np.ndarray) -> tuple[float, int]:
++    """Distance in metres to the nearest segment (ax, ay, bx, by) and that segment's index."""
+     if segs.shape[0] == 0:
+-        return float("nan")
++        return float("nan"), -1
+     ax, ay, bx, by = segs[:, 0], segs[:, 1], segs[:, 2], segs[:, 3]
+     dx, dy = bx - ax, by - ay
+     denom = dx * dx + dy * dy
+     t = np.clip(((px - ax) * dx + (py - ay) * dy) / np.where(denom == 0, 1.0, denom), 0.0, 1.0)
+-    return float(np.min(np.hypot(px - (ax + t * dx), py - (ay + t * dy))))
++    d = np.hypot(px - (ax + t * dx), py - (ay + t * dy))
++    i = int(np.argmin(d))
++    return float(d[i]), i
+ 
+ 
++def build_nh16_centreline(road_payload: dict[str, Any], all_sites: pd.DataFrame, pin_line: list[tuple[float, float]],
++                          lat0: float, lon0: float) -> dict[str, Any]:
++    """Centreline = ways whose ref has the token NH16, plus trunk/motorway ways inside any gap longer than 1 km.
++
++    Gaps are measured along a straight corridor axis (principal axis of the NH16-ref nodes and candidate pins),
++    across the extent spanned by those nodes and pins, so an unreferenced stretch at either end (for example a
++    bypass with no ref tag) is detected as a gap as well. Gap-fill ways are trunk/motorway ways that carry no
++    NH16 token and no other-NH token, within GAP_FILL_LATERAL_M of the candidate-pin axis. They are flagged so
++    they can be reviewed: a gap-fill way is NOT confirmed to be NH-16.
++    """
++    ways = [e for e in road_payload.get("elements", []) if e.get("type") == "way" and len(e.get("geometry") or []) >= 2]
++    ref_ways = [w for w in ways if is_nh16_ref(w.get("tags", {}).get("ref", ""))]
++    site_xy = np.asarray([latlon_to_xy(float(r.latitude), float(r.longitude), lat0, lon0) for r in all_sites.itertuples()], dtype=float).reshape(-1, 2)
++    ref_xy = [way_xy(w, lat0, lon0) for w in ref_ways]
++    allpts = np.vstack([site_xy] + ref_xy)
++    centre = allpts.mean(axis=0)
++    axis = np.linalg.svd(allpts - centre, full_matrices=False)[2][0]
++    if axis[1] < 0:
++        axis = -axis  # chainage increases northwards
++
++    def chain(xy: Any) -> np.ndarray:
++        return (np.asarray(xy, dtype=float).reshape(-1, 2) - centre) @ axis
++
++    def to_segs(xy: np.ndarray) -> np.ndarray:
++        return np.hstack([xy[:-1], xy[1:]]) if len(xy) >= 2 else np.empty((0, 4))
++
++    ref_segs = np.vstack([to_segs(x) for x in ref_xy]) if ref_xy else np.empty((0, 4))
++    site_chain = chain(site_xy)
++    lo = float(min(site_chain.min(), chain(ref_segs[:, :2]).min() if len(ref_segs) else site_chain.min()))
++    hi = float(max(site_chain.max(), chain(ref_segs[:, :2]).max() if len(ref_segs) else site_chain.max()))
++    sa, sb = chain(ref_segs[:, :2]), chain(ref_segs[:, 2:])
++    ref_iv = list(zip(np.minimum(sa, sb).tolist(), np.maximum(sa, sb).tolist()))
++    gaps = [(a, b) for a, b in uncovered_intervals(ref_iv, lo, hi) if b - a > CENTRELINE_GAP_M]
++
++    way_role = {w.get("id"): "ref_NH16" for w in ref_ways}
++    fill_segs_all, gap_rows = [], []
++    cands = [w for w in ways if w.get("tags", {}).get("highway") in ("trunk", "motorway")
++             and not is_nh16_ref(w.get("tags", {}).get("ref", "")) and not has_other_nh_ref(w.get("tags", {}).get("ref", ""))]
++    cand_segs = [(w, to_segs(way_xy(w, lat0, lon0))) for w in cands]
++    site_ids = [str(r.site_id) for r in all_sites.itertuples()]
++    for gi, (g0, g1) in enumerate(gaps, start=1):
++        fills, fill_iv, fill_len = [], [], 0.0
++        for w, segs in cand_segs:
++            if not len(segs):
++                continue
++            mid = (segs[:, :2] + segs[:, 2:]) / 2
++            ms = chain(mid)
++            keep = (ms >= g0) & (ms <= g1)
++            for i in np.where(keep)[0]:
++                mlat, mlon = xy_to_latlon(mid[i, 0], mid[i, 1], lat0, lon0)
++                if approx_distance_to_pin_axis_m(mlat, mlon, pin_line) > GAP_FILL_LATERAL_M:
++                    keep[i] = False
++            if keep.any():
++                ks = segs[keep]
++                length = float(np.hypot(ks[:, 2] - ks[:, 0], ks[:, 3] - ks[:, 1]).sum())
++                fill_len += length
++                fill_segs_all.append(ks)
++                ca, cb = chain(ks[:, :2]), chain(ks[:, 2:])
++                fill_iv += list(zip(np.minimum(ca, cb).tolist(), np.maximum(ca, cb).tolist()))
++                t = w.get("tags", {})
++                way_role[w.get("id")] = "gap_fill_trunk_or_motorway_no_NH16_ref (segments inside the gap only)"
++                fills.append(f"way/{w.get('id')} [{t.get('highway')}] name={t.get('name', '') or '-'} ref={t.get('ref', '') or '-'} {length / 1000:.2f} km")
++        remaining = uncovered_intervals(fill_iv, g0, g1)
++        (lat_a, lon_a), (lat_b, lon_b) = (xy_to_latlon(*(centre + s * axis), lat0, lon0) for s in (g0, g1))
++        inside = [sid for sid, s in zip(site_ids, site_chain) if g0 <= s <= g1]
++        below = [sid for sid, s in sorted(zip(site_ids, site_chain), key=lambda z: z[1]) if s < g0]
++        above = [sid for sid, s in sorted(zip(site_ids, site_chain), key=lambda z: z[1]) if s > g1]
++        gap_rows.append({
++            "gap_id": f"G{gi}", "where": "southern end of corridor extent" if g0 <= lo + 1 else ("northern end of corridor extent" if g1 >= hi - 1 else "interior"),
++            "start_chainage_km": round((g0 - lo) / 1000, 2), "end_chainage_km": round((g1 - lo) / 1000, 2),
++            "gap_length_km_along_axis": round((g1 - g0) / 1000, 2),
++            "axis_start_lat": round(lat_a, 5), "axis_start_lon": round(lon_a, 5), "axis_end_lat": round(lat_b, 5), "axis_end_lon": round(lon_b, 5),
++            "nearest_candidate_site_south": below[-1] if below else "", "candidate_sites_inside_gap": "|".join(inside),
++            "nearest_candidate_site_north": above[0] if above else "",
++            "gap_fill_ways": len(fills), "gap_fill_length_km": round(fill_len / 1000, 2),
++            "still_uncovered_km_after_fill": round(sum(b - a for a, b in remaining) / 1000, 2),
++            "largest_remaining_gap_km": round(max([b - a for a, b in remaining], default=0.0) / 1000, 2),
++            "gap_fill_way_list": "; ".join(fills),
++            "note": "gap located on a straight corridor axis (approximate); gap-fill ways lack an NH16 ref and are NOT confirmed as NH-16 - review each",
++        })
++    fill_segs = np.vstack(fill_segs_all) if fill_segs_all else np.empty((0, 4))
++    segs = np.vstack([ref_segs, fill_segs])
++    source = np.array(["ref_NH16"] * len(ref_segs) + ["gap_fill_trunk_or_motorway_no_NH16_ref"] * len(fill_segs), dtype=object)
++    # Service roads of the centreline: ways named "...Service Road..." whose segment midpoints lie beside it.
++    svc = []
++    for w in ways:
++        if not re.search(r"service\s*road", str(w.get("tags", {}).get("name", "")), re.IGNORECASE):
++            continue
++        s4 = to_segs(way_xy(w, lat0, lon0))
++        near = [i for i in range(len(s4)) if nearest_segment((s4[i, 0] + s4[i, 2]) / 2, (s4[i, 1] + s4[i, 3]) / 2, segs)[0] <= SERVICE_ROAD_NEAR_CENTRELINE_M]
++        if near:
++            svc.append(s4[near])
++            way_role.setdefault(w.get("id"), "service_road_beside_centreline")
++    return {"segs": segs, "source": source, "service_segs": np.vstack(svc) if svc else np.empty((0, 4)),
++            "gaps": gap_rows, "way_role": way_role, "n_ref_ways": len(ref_ways), "n_ref_segs": len(ref_segs),
++            "n_fill_segs": len(fill_segs), "chain": chain, "lo": lo, "hi": hi}
++
++
+ def overpass_post(query: str, output: Path, label: str) -> dict[str, Any]:
+     last = None
+     for endpoint in OVERPASS_ENDPOINTS:
+@@ -261,37 +432,57 @@
+ 
+ 
+ def fetch_osm_sites(data_dir: Path, output: Path, bbox: dict[str, float], buffer_m: float) -> None:
+-    sites, _ = ensure_data_files(data_dir)
+-    sites = sites[sites.model_use.eq("main")].copy()
+-    sites = sites.dropna(subset=["latitude", "longitude"])
+-    if "pos_km" in sites.columns:
+-        sites = sites.sort_values("pos_km")
+-    line = [(float(r.latitude), float(r.longitude)) for r in sites.itertuples()]
++    all_sites, _ = ensure_data_files(data_dir)
++    # Geometry helpers (pin axis, corridor extent) use every candidate pin, including sensitivity_only ones.
++    all_sites = all_sites.dropna(subset=["latitude", "longitude"]).copy()
++    if "pos_km" in all_sites.columns:
++        all_sites = all_sites.sort_values("pos_km")
++    line = [(float(r.latitude), float(r.longitude)) for r in all_sites.itertuples()]
+     b = f'{bbox["south"]},{bbox["west"]},{bbox["north"]},{bbox["east"]}'
+-    q_fac = f'''[out:json][timeout:120];
++    q_fac = f"""[out:json][timeout:120];
+ (
+   nwr["amenity"~"^(fuel|restaurant|fast_food|cafe|hospital|police)$"]({b});
+   nwr["highway"~"^(services|rest_area)$"]({b});
+   nwr["barrier"="toll_booth"]({b});
+ );
+-out center tags;'''
+-    q_road = f'''[out:json][timeout:120];
++out center tags;"""
++    q_road = f"""[out:json][timeout:120];
+ (
+   way["highway"]["ref"~"NH.?16|NH.?5",i]({b});
+   way["highway"]["name"~"Chilakaluripet.*Vijayawada|Vijayawada.*Chilakaluripet",i]({b});
++  way["highway"~"^(trunk|motorway)$"]({b});
++  way["highway"]["name"~"service road",i]({b});
+ );
+-out geom tags;'''
++out geom tags;"""
+     print("Querying OSM roadside facilities (one bbox request)...")
+     fac_payload = overpass_post(q_fac, output, "facilities")
+-    print("Querying named NH-16/NH-5 road ways (one bbox request)...")
++    print("Querying NH-16 ref ways, trunk/motorway ways and named service roads (one bbox request)...")
+     road_payload = overpass_post(q_road, output, "roads")
+-    # Centreline = only ways whose ref is exactly NH16 / NH 16 (excludes NH516, NH544D, NH-5-only and name-only matches).
++    process_osm_payloads(fac_payload, road_payload, all_sites, line, output, bbox, buffer_m)
++
++
++def process_osm_payloads(fac_payload: dict[str, Any], road_payload: dict[str, Any], all_sites: pd.DataFrame,
++                         line: list[tuple[float, float]], output: Path, bbox: dict[str, float], buffer_m: float) -> None:
+     lat0, lon0 = (bbox["south"] + bbox["north"]) / 2, (bbox["west"] + bbox["east"]) / 2
+-    nh16_segs = nh16_centreline_segments(road_payload, lat0, lon0)
+-    n_nh16_ways = sum(1 for e in road_payload.get("elements", []) if e.get("type") == "way" and is_nh16_ref(e.get("tags", {}).get("ref", "")))
+-    print(f"Road ways returned: {len(road_payload.get('elements', []))}; kept as NH16 centreline (ref exactly NH16/NH 16): {n_nh16_ways} ways, {len(nh16_segs)} segments")
+-    if len(nh16_segs) == 0:
+-        print("WARNING: no way with ref NH16/NH 16 was returned; centreline distances are blank and the near-NH16 file will be empty.", file=sys.stderr)
++    cl = build_nh16_centreline(road_payload, all_sites, line, lat0, lon0)
++    segs = cl["segs"]
++    output.mkdir(parents=True, exist_ok=True)
++    print(f"Road ways returned: {len(road_payload.get('elements', []))}; ways with NH16 ref token: {cl['n_ref_ways']} "
++          f"({cl['n_ref_segs']} segments); gap-fill segments added: {cl['n_fill_segs']}")
++    gaps = pd.DataFrame(cl["gaps"])
++    gaps.to_csv(output / "nh16_centreline_gaps.csv", index=False)
++    if len(gaps):
++        print(f"CENTRELINE GAPS longer than {CENTRELINE_GAP_M / 1000:g} km (NH16-ref ways only): {len(gaps)}")
++        for g in cl["gaps"]:
++            print(f"  {g['gap_id']} [{g['where']}] {g['gap_length_km_along_axis']} km along axis, from ~({g['axis_start_lat']}, {g['axis_start_lon']}) "
++                  f"to ~({g['axis_end_lat']}, {g['axis_end_lon']}); sites south/inside/north: {g['nearest_candidate_site_south'] or '-'} / "
++                  f"{g['candidate_sites_inside_gap'] or '-'} / {g['nearest_candidate_site_north'] or '-'}; gap-fill ways: {g['gap_fill_ways']} "
++                  f"({g['gap_fill_length_km']} km); still uncovered: {g['still_uncovered_km_after_fill']} km")
++    else:
++        print(f"No centreline gap longer than {CENTRELINE_GAP_M / 1000:g} km across the corridor extent.")
++    if len(segs) == 0:
++        print("WARNING: no centreline segments at all; centreline distances are blank and the near-NH16 file will be empty.", file=sys.stderr)
++
+     rows = []
+     for e in fac_payload.get("elements", []):
+         tags = e.get("tags", {})
+@@ -304,26 +495,28 @@
+             continue
+         lat, lon = float(lat), float(lon)
+         d = approx_distance_to_pin_axis_m(lat, lon, line)
+-        d16 = distance_to_segments_m(*latlon_to_xy(lat, lon, lat0, lon0), nh16_segs)
++        px, py = latlon_to_xy(lat, lon, lat0, lon0)
++        d16, i16 = nearest_segment(px, py, segs)
+         osm_type, osm_id = e.get("type", ""), e.get("id", "")
++        # Phone numbers are deliberately not written to any output file.
+         rows.append({
+             "osm_key": f"{osm_type}/{osm_id}", "name": tags.get("name", ""),
+             "facility_type": tags.get("amenity", tags.get("highway", tags.get("barrier", "other"))),
+             "latitude": lat, "longitude": lon, "brand": tags.get("brand", ""),
+             "operator": tags.get("operator", ""), "opening_hours": tags.get("opening_hours", ""),
+-            "phone_public": tags.get("phone", tags.get("contact:phone", "")),
+             "website": tags.get("website", tags.get("contact:website", "")),
+             "addr_street": tags.get("addr:street", ""), "addr_place": tags.get("addr:place", ""),
+             "addr_village": tags.get("addr:village", ""), "addr_city": tags.get("addr:city", ""),
+             "ref": tags.get("ref", ""),
+             "osm_url": f"https://www.openstreetmap.org/{osm_type}/{osm_id}",
+             "distance_to_nh16_centreline_m": None if math.isnan(d16) else round(d16, 1),
+-            "nh16_centreline_note": "distance to OSM ways with ref exactly NH16/NH 16; OSM-mapped geometry, not a surveyed centreline; does not prove highway frontage or access",
++            "nearest_centreline_source": cl["source"][i16] if i16 >= 0 else "",
++            "approx_chainage_along_axis_km": round((float(cl["chain"]([px, py])[0]) - cl["lo"]) / 1000, 2),
++            "nh16_centreline_note": "distance to OSM ways with an NH16 ref token, plus flagged trunk/motorway gap-fill ways; OSM-mapped geometry, not a surveyed centreline; does not prove highway frontage or access",
+             "distance_to_approx_candidate_pin_axis_m": round(d, 1),
+             "filter_note": "pin-axis distance is to a polyline through existing candidate pins, NOT a verified NH-16 centreline",
+             "field_verification": "NOT VISITED — desk/map record only",
+         })
+-    output.mkdir(parents=True, exist_ok=True)
+     raw = pd.DataFrame(rows)
+     raw.to_csv(output / "osm_facilities_bbox.csv", index=False)
+     near = raw[raw.distance_to_approx_candidate_pin_axis_m <= buffer_m].sort_values("distance_to_approx_candidate_pin_axis_m") if len(raw) else raw
+@@ -334,23 +527,44 @@
+     else:
+         near16 = raw
+     near16.to_csv(output / "osm_facilities_near_nh16.csv", index=False)
+-    # Save road ways as GeoJSON for optional visual inspection.
++
++    # Candidate-site check against the centreline and the service roads beside it.
++    site_rows = []
++    for r in all_sites.itertuples():
++        px, py = latlon_to_xy(float(r.latitude), float(r.longitude), lat0, lon0)
++        dc, ic = nearest_segment(px, py, segs)
++        ds, _ = nearest_segment(px, py, cl["service_segs"])
++        best = min([v for v in (dc, ds) if not math.isnan(v)], default=float("nan"))
++        site_rows.append({
++            "site_id": r.site_id, "name": r.name, "model_use": r.model_use,
++            "distance_to_nh16_centreline_m": None if math.isnan(dc) else round(dc, 1),
++            "nearest_centreline_source": cl["source"][ic] if ic >= 0 else "",
++            "distance_to_service_road_beside_centreline_m": None if math.isnan(ds) else round(ds, 1),
++            f"within_{SITE_ON_CORRIDOR_M:g}m_of_centreline_or_its_service_road": (not math.isnan(best)) and best <= SITE_ON_CORRIDOR_M,
++            "note": "pin-to-OSM-geometry distance only; does not prove an entrance, legal access or carriageway side; site NOT VISITED",
++        })
++    pd.DataFrame(site_rows).to_csv(output / "candidate_site_centreline_check.csv", index=False)
++
++    # Save road ways as GeoJSON for visual inspection: NH16/NH5-tagged ways plus every way used here.
+     features = []
+     for e in road_payload.get("elements", []):
+-        geom = e.get("geometry") or []
+-        if len(geom) < 2:
++        tags = e.get("tags", {})
++        role = cl["way_role"].get(e.get("id"), "")
++        originally_matched = bool(re.search(r"NH.?16|NH.?5", str(tags.get("ref", "")), re.IGNORECASE)
++                                  or re.search(r"Chilakaluripet.*Vijayawada|Vijayawada.*Chilakaluripet", str(tags.get("name", "")), re.IGNORECASE))
++        if not role and not originally_matched:
+             continue
+-        coords = [[p.get("lon"), p.get("lat")] for p in geom if "lon" in p and "lat" in p]
++        coords = [[p.get("lon"), p.get("lat")] for p in (e.get("geometry") or []) if "lon" in p and "lat" in p]
+         if len(coords) >= 2:
+             features.append({"type": "Feature", "geometry": {"type": "LineString", "coordinates": coords},
+                              "properties": {"osm_type": e.get("type"), "osm_id": e.get("id"),
+-                                            "used_as_nh16_centreline": is_nh16_ref(e.get("tags", {}).get("ref", "")), **e.get("tags", {})}})
++                                            "centreline_role": role or "not_used", **tags}})
+     (output / "osm_named_nh16_ways.geojson").write_text(json.dumps({"type":"FeatureCollection","features":features}, ensure_ascii=False, indent=2), encoding="utf-8")
+     print(f"OSM facilities returned: {len(raw)}; within {buffer_m:g} m of approximate candidate-pin axis: {len(near)}")
+     print(f"Within {NH16_CENTRELINE_BUFFER_M:g} m of OSM NH16 centreline: {len(near16)} -> {output / 'osm_facilities_near_nh16.csv'}")
+     if len(near16):
+         print(near16.facility_type.value_counts().to_string())
+-    print("Warning: OSM tagging can be incomplete; the polyline filter is approximate. Review the resulting CSV and map links.")
++    print("Warning: OSM tagging can be incomplete; an empty stretch is not proof that no facility exists there. Review the CSVs and map links.")
+     print("Attribution: © OpenStreetMap contributors (ODbL).")
+ 
+ 
+@@ -358,7 +572,7 @@
+     override_path = output / "routing_point_overrides.csv"
+     if not override_path.exists():
+         prepare_overrides(data_dir, output)
+-    ov = pd.read_csv(override_path).fillna("")
++    ov = read_text_csv(override_path)
+     if "incident_id" not in ov.columns:
+         raise ValueError("routing_point_overrides.csv must contain incident_id")
+     ov = ov.drop_duplicates("incident_id", keep="last").set_index("incident_id")
+@@ -491,8 +705,12 @@
+                 "incident_id":str(drow.incident_id), "location_as_reported":str(getattr(drow,"location_as_reported","")),
+                 "road_distance_km":None if dist is None else round(float(dist)/1000, 3),
+                 "road_travel_time_min":None if sec is None else round(float(sec)/60, 3),
+-                "modelled_arrival_scenario_min":None if sec is None else round(float(sec)/60+1.0, 3),
+-                "assumed_pre_departure_delay_min":1.0,
++                COL_CAR:None if sec is None else round(float(sec)/60+CAR_DEPARTURE_DELAY_MIN, 3),
++                COL_TWO_WHEELER:None if dist is None else round(float(dist)/1000/TWO_WHEELER_SPEED_KMH*60+TWO_WHEELER_DEPARTURE_DELAY_MIN, 3),
++                "scenario_columns_note":"BOTH scenario columns are ASSUMPTIONS, not measurements: (1) OSRM car-profile road time + assumed 1 min departure delay; (2) OSRM road distance at an assumed 45 km/h two-wheeler average + assumed 3 min departure delay",
++                "assumed_car_departure_delay_min":CAR_DEPARTURE_DELAY_MIN,
++                "assumed_two_wheeler_speed_kmh":TWO_WHEELER_SPEED_KMH,
++                "assumed_two_wheeler_departure_delay_min":TWO_WHEELER_DEPARTURE_DELAY_MIN,
+                 "routing_engine":"OSRM public driving profile",
+                 "routing_data":"OpenStreetMap-based road graph; not live traffic or emergency profile",
+                 "coordinate_basis":str(getattr(drow,"coordinate_basis","")),
+@@ -513,7 +731,14 @@
+     sites["latitude"] = pd.to_numeric(sites["latitude"])
+     sites["longitude"] = pd.to_numeric(sites["longitude"])
+     outdir.mkdir(parents=True, exist_ok=True)
+-    demand = load_routing_demand(data_dir, outdir, demand_src)
++    demand_all = load_routing_demand(data_dir, outdir, demand_src)
++    # route_use starting with "excluded" keeps the row and its coordinates on file but out of the routed main sample.
++    is_excluded = demand_all.route_use.astype(str).str.strip().str.lower().str.startswith("excluded")
++    excluded = demand_all[is_excluded].copy()
++    excluded.to_csv(outdir / "excluded_demand_points.csv", index=False)
++    if len(excluded):
++        print("NOTE: excluded from the main sample by route_use (not routed):", ", ".join(excluded.incident_id.astype(str)))
++    demand = demand_all[~is_excluded].copy()
+     pending = demand[~demand.coordinate_available].copy()
+     pending.to_csv(outdir / "pending_demand_points.csv", index=False)
+     if pending.shape[0]:
+@@ -526,7 +751,7 @@
+     nearest = nearest.groupby("incident_id", as_index=False, group_keys=False).head(3)
+     nearest.to_csv(outdir / "nearest_three_sites_by_incident.csv", index=False)
+     # Include an index that makes the missing information visible in the same output folder.
+-    demand.to_csv(outdir / "demand_routing_points_used.csv", index=False)
++    demand_all.to_csv(outdir / "demand_routing_points_used.csv", index=False)
+     site_summary = pd.DataFrame([{
+         "site_id":r.site_id, "name":r.name, "latitude":r.latitude, "longitude":r.longitude,
+         "alignment":getattr(r,"alignment",""), "confidence":getattr(r,"confidence",""),
+@@ -542,8 +767,9 @@
+         f"Run time (local): {time.strftime('%Y-%m-%d %H:%M:%S')}",
+         f"Routing engine: {osrm_base} (OSRM driving profile)",
+         f"Candidate sites with coordinates sent to router: {len(sites)}",
+-        f"Demand points with coordinates sent to router: {int(demand.coordinate_available.sum())} of {len(demand)}",
++        f"Demand points with coordinates sent to router: {int(demand.coordinate_available.sum())} of {len(demand_all)}",
+         f"Demand points pending coordinates: {len(pending)} ({', '.join(pending.incident_id.astype(str)) if len(pending) else 'none'})",
++        f"Demand points excluded from the main sample by route_use: {len(excluded)} ({', '.join(excluded.incident_id.astype(str)) if len(excluded) else 'none'})",
+         f"Routable site-demand pairs: {routable_pairs} of {total_pairs}",
+         f"Endpoints snapping >150 m from input coordinate: {len(low_snap)}",
+         "",
+@@ -551,7 +777,8 @@
+         "1. OSRM provides estimated driving routes on its OpenStreetMap-based graph; it is not a live-traffic or emergency-vehicle model.",
+         "2. Route results end at the supplied or reviewed reference pins. For approximate crash references, these are journeys to proxies, not to verified crash sites.",
+         "3. Site coordinates are not proof of legal highway access, current operation, night staffing, training, willingness, or actual responder-post readiness.",
+-        "4. One-minute pre-departure delay in modelled_arrival_scenario_min is an explicit assumption. Keep road_travel_time_min separate.",
++        f"4. Both scenario columns are ASSUMPTIONS, not measurements. {COL_CAR} = OSRM car-profile road time + assumed 1 min departure delay. "
++        f"{COL_TWO_WHEELER} = OSRM road distance at an assumed 45 km/h two-wheeler average + assumed 3 min departure delay. Keep road_travel_time_min separate.",
+         "5. The returned matrix does not establish actual arrival, delivery of first aid, or lives saved.",
+         "6. Review routing_snap_audit.csv and pending_demand_points.csv before any optimisation. Investigate every snap warning.",
+         "7. OSM data © OpenStreetMap contributors, ODbL. Respect OSRM demo-server usage limits.",
+--- a/compare_routed_placements.py
++++ b/compare_routed_placements.py
+@@ -16,6 +16,8 @@
+ SEED = 20261213
+ DEFAULT_P = (3, 5, 8)
+ DEFAULT_THRESHOLDS = (5, 10, 15)
++# Car-profile scenario column written by run_osm_routing.py. It is an ASSUMPTION (OSRM road time + assumed 1 min delay).
++SCENARIO_COL = "assumed_scenario_osrm_car_time_plus_1min_delay_min"
+ 
+ 
+ def score(selection, cov, death_weights):
+@@ -100,7 +102,7 @@
+     demand = pd.read_csv(data_dir / "crash_demand_main.csv")
+     overrides_path = routing_dir / "routing_point_overrides.csv"
+     if overrides_path.exists():
+-        ovs = pd.read_csv(overrides_path).fillna("")
++        ovs = pd.read_csv(overrides_path, dtype=str, keep_default_na=False)
+         if "incident_id" in ovs.columns:
+             demand = demand.merge(ovs[[c for c in ["incident_id", "route_use", "status"] if c in ovs.columns]], on="incident_id", how="left", suffixes=("", "_override"))
+     else:
+@@ -126,7 +128,9 @@
+     matrix = matrix[matrix.incident_id.astype(str).isin(set(d.incident_id))].copy()
+     matrix["incident_id"] = matrix.incident_id.astype(str)
+     matrix["site_id"] = matrix.site_id.astype(str)
+-    matrix["modelled_arrival_scenario_min"] = pd.to_numeric(matrix.modelled_arrival_scenario_min, errors="coerce")
++    if SCENARIO_COL not in matrix.columns:
++        raise ValueError(f"Matrix lacks {SCENARIO_COL}. Rerun run_osm_routing.py route-matrix with the current script.")
++    matrix[SCENARIO_COL] = pd.to_numeric(matrix[SCENARIO_COL], errors="coerce")
+     site_ids = list(sites.site_id)
+     deaths = dict(zip(d.incident_id.astype(str), pd.to_numeric(d.weight_deaths, errors="coerce").fillna(0).astype(float)))
+     total_deaths = sum(deaths.values())
+@@ -137,7 +141,7 @@
+     site_df = sites.dropna(subset=["pos_km"]).copy()
+     rows = []
+     for T in [int(x) for x in args.thresholds.split(",") if x.strip()]:
+-        sub = matrix[matrix.modelled_arrival_scenario_min <= T]
++        sub = matrix[matrix[SCENARIO_COL] <= T]
+         cov = {s: set(g.incident_id.astype(str)) for s, g in sub.groupby("site_id")}
+         all_sc = score(site_ids, cov, deaths)
+         ceiling_incident_pct = 100 * all_sc[0] / len(d) if len(d) else 0
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -1,3 +1,3 @@
+-pandas>=2.0
+-requests>=2.31
+-numpy>=1.24
++pandas==3.1.2
++requests==2.34.2
++numpy==2.5.5
+--- a/README.md
++++ b/README.md
+@@ -23,6 +23,8 @@
+ 
+ ## 1. Install
+ 
++**Python 3.10 or newer is required.** The macOS system Python 3.9 (LibreSSL 2.8.3, no TLS 1.3) cannot complete the TLS handshake with the public OSRM server. Note that the exact versions pinned in `requirements.txt` (numpy 2.5.5, pandas 3.1.2) themselves need **Python 3.12 or newer**; on Python 3.10 or 3.11, pip will refuse those pins and older compatible releases would have to be pinned instead. The kit was last run on Python 3.12.16.
++
+ ```bash
+ cd First-Five_Grid_OSM_Routing_Kit
+ python3 -m venv .venv
+@@ -59,7 +61,11 @@
+ Outputs:
+ - `osm_facilities_bbox.csv`: mapped facilities in the bounding box.
+ - `osm_facilities_near_approx_corridor.csv`: facilities within the configured distance of a rough axis through existing candidate pins.
+-- `osm_named_nh16_ways.geojson`: named/ref-tagged NH-16/NH-5 way geometries found by the query.
++- `osm_named_nh16_ways.geojson`: named/ref-tagged NH-16/NH-5 way geometries found by the query, with a `centreline_role` property.
++- `osm_facilities_near_nh16.csv`: facilities within 500 m of the OSM centreline (ways whose ref has the token NH16, plus flagged trunk/motorway gap-fill ways).
++- `nh16_centreline_gaps.csv`: every centreline gap longer than 1 km and the trunk/motorway ways used to fill it. Gap-fill ways are not confirmed as NH-16.
++- `candidate_site_centreline_check.csv`: each candidate pin's distance to the centreline and to the service road beside it.
++- `raw/`: every API response, timestamped. Phone-number tags are removed before saving and are never written to any output file.
+ 
+ The axis filter is a convenience for triage, not proof that a facility fronts NH-16. Inspect names, pins, one-way/service-road access and road geometry manually. OSM can omit facilities or have outdated tags. Attribution: © OpenStreetMap contributors, ODbL.
+ 
+@@ -78,7 +84,7 @@
+ - `routing_output/candidate_sites_routed.csv`
+ - `routing_output/routing_run_summary.txt`
+ 
+-The matrix contains the road-network estimate from each candidate pin to each demand reference pin that has coordinates. It adds a separate one-minute assumed pre-departure delay in `modelled_arrival_scenario_min`; the road travel time itself is kept in `road_travel_time_min`. Change that assumption only by documenting why.
++The matrix contains the road-network estimate from each candidate pin to each demand reference pin that has coordinates. The road travel time itself is kept in `road_travel_time_min`. Two scenario columns are added, and **both are assumptions, not measurements**: `assumed_scenario_osrm_car_time_plus_1min_delay_min` (OSRM car-profile road time plus an assumed one-minute departure delay) and `assumed_scenario_two_wheeler_45kmh_plus_3min_delay_min` (OSRM road distance at an assumed 45 km/h two-wheeler average plus an assumed three-minute departure delay). Change an assumption only by documenting why. A demand row whose `route_use` starts with `excluded` is kept in `excluded_demand_points.csv` and is not routed.
+ 
+ If you also want GeoJSON shapes for the fastest route per demand (one additional OSRM request per demand), run:
+ 
+--- a/candidate_sites.csv
++++ b/candidate_sites.csv
+@@ -1,5 +1,5 @@
+ site_id,name,facility_type,latitude,longitude,source_url,source_type,pos_km,chainage_anchor_A_km416_800,chainage_anchor_B_km420_408,alignment,opening_hours_listed,confidence,proximity_group,duplicate_status,field_verification,model_use,notes
+-S17,HPCL Sri Joolaganty Oil Corporation (Boppudi),fuel,16.066413,80.151124,https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-sri-joolaganty-oil-corporation-petrol-pump-boppudi-guntur-398955/Map,brand_locator,-57.9,358.9,362.5,old road probable,Open 24 Hours,low-medium,,unique,not verified,main,May be old alignment rather than bypass frontage
++S17,HPCL Sri Joolaganty Oil Corporation (Boppudi),fuel,16.066413,80.151124,https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-sri-joolaganty-oil-corporation-petrol-pump-boppudi-guntur-398955/Map,brand_locator,-57.9,358.9,362.5,old road probable,Open 24 Hours,low-medium,,unique,not verified,sensitivity_only,May be old alignment rather than bypass frontage; OSRM snap 2026-12-13: pin snapped to Chilakaluripeta Main Road (not NH-16 or its service road by name) - moved to sensitivity_only
+ S26,HPCL Sri Sai Karthik Highway Energy (Jaggapuram),fuel,16.163841,80.218571,https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-sri-sai-karthik-highway-energy-petrol-pump-jaggapuram-guntur-616844/Home,brand_locator,-44.9,371.9,375.5,unresolved near bypass split,06:00-22:00,medium,,possible duplicate unresolved with S16,not verified,main,Highway listing; exact bypass access not verified
+ S14,HPCL V Seetharamaiah & Sons (Nadimpalem),fuel,16.19245353,80.26603794,https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-mshsd-v-seetharamaiah-sons-petrol-pump-nadimpalem-guntur-406762/Map,brand_locator,-38.9,377.9,381.5,unresolved,Open 24 Hours,medium,,possible duplicate with S16,not verified,main,Highway frontage and entrance side need confirmation
+ S24,HPCL Yalamanchili Fuels (Chinakondrupadu),fuel,16.23292725,80.31665653,https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-yalamanchili-fuels-petrol-pump-chinakondrupadu-guntur-425925/Home,brand_locator,-31.9,384.9,388.5,main NH5 listed,05:00-23:00,medium,,unique,not verified,main,Listing is not proof of current operation
+@@ -10,8 +10,8 @@
+ S08,HPCL Sarma Service Station (Pedakakani),fuel,16.3353601,80.4885201,https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-sarma-service-station-petrol-pump-pedakakani-guntur-404470/Map,brand_locator,-7.3,409.5,413.1,unresolved NH5 listed,Open 24 Hours,medium,,unique,not verified,main,Carriageway access unverified
+ S05,Kaza Toll Plaza,toll plaza,16.38535,80.53322,https://tis.nhai.gov.in/TollInformation?TollPlazaID=228,official NHAI page with third-party coordinate pin,0.0,416.8,420.408,main carriageway,n/a,medium,,alternative pin differs by about 50 m,not verified,main,Permission required for any facility-based proposal; chainage conflict remains
+ S01,IndianOil Kdlow Acco (Chinakakani),fuel,16.405855,80.553437,https://locator.iocl.com/indianoil-kdlow-acco-petrol-pump-chinakakani-guntur-229872/Home,brand_locator,3.1,419.9,423.5,service road,Open 24 Hours,medium,,unique,not verified,main,Service-road access and carriageway side need confirmation
+-S02,HPCL Kalyani Filling Station (Chinakakani),fuel,16.41431907,80.56009607,https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-m-s-kalyani-filling-station-petrol-pump-chinakakani-guntur-404934/Contact-Us,brand_locator,4.3,421.1,424.7,unresolved; GT Road listed,Open 24 Hours,medium,,unique,not verified,main,Carriageway side and legal access unverified
++S02,HPCL Kalyani Filling Station (Chinakakani),fuel,16.41431907,80.56009607,https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-m-s-kalyani-filling-station-petrol-pump-chinakakani-guntur-404934/Contact-Us,brand_locator,4.3,421.1,424.7,unresolved; GT Road listed,Open 24 Hours,medium,,unique,not verified,sensitivity_only,Carriageway side and legal access unverified; OSRM snap 2026-12-13: pin snapped to Mangalagiri Main Road (not NH-16 or its service road by name) - moved to sensitivity_only
+ S25,HPCL Venkatakanakadurgavinay Filling Station (Mangalagiri),fuel,16.42825402,80.57528771,https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-venkatakanakadurgavinay-filling-station-petrol-pump-mangalagiri-guntur-406324/Map,brand_locator,6.5,423.3,426.9,unresolved,Open 24 Hours,medium,,unique,not verified,main,Verify highway frontage
+ S03,IndianOil Reliance Petroleums (Mangalagiri),fuel,16.432488,80.582667,https://locator.iocl.com/indianoil-reliance-petroleums-petrol-pump-mangalagiri-guntur-230055/Contact-Us,brand_locator,7.5,424.3,427.9,unresolved,not rechecked,medium,,unique,not verified,main,Verify exact entrance and hours
+-S29,HPCL Gopu Filling Station (Tadepalli),fuel,16.48002985,80.61729658,https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-gopu-filling-station-petrol-pump-tadepalli-guntur-390519/Home,brand_locator,14.0,430.8,434.4,unresolved,not shown,medium,G2,~90 m from S30,not verified,main,Near corridor end; high proximity to S30
++S29,HPCL Gopu Filling Station (Tadepalli),fuel,16.48002985,80.61729658,https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-gopu-filling-station-petrol-pump-tadepalli-guntur-390519/Home,brand_locator,14.0,430.8,434.4,unresolved,not shown,medium,G2,~90 m from S30,not verified,sensitivity_only,Near corridor end; high proximity to S30; OSRM snap 2026-12-13: pin snapped to Vijayawada - Mangalagiri Road -  Old NH16 Road (not NH-16 or its service road by name) - moved to sensitivity_only
+ S30,IndianOil Lucky Enterprises (Tadepalli),fuel,16.48016,80.61812,https://locator.iocl.com/indianoil-lucky-enterprises-petrol-pump-tadepalli-guntur-277241/Map,brand_locator,14.1,430.9,434.5,service road listed,Open 24 Hours,medium,G2,~90 m from S29,not verified,main,Near corridor end; high proximity to S29
+--- a/routing_point_overrides.csv
++++ b/routing_point_overrides.csv
+@@ -3,5 +3,5 @@
+ D02,,,"Reported near Ganapavaram on the Chilakaluripet bypass",https://www.thehansindia.com/andhra-pradesh/tragic-accident-claims-lives-of-five-students-in-palnadu-district-1028662,5,pending,missing_coordinates,"Find an independent pin on/near the reported bypass segment; village centroid alone may be insufficient"
+ D03,,,"Reported near Ankireddypalem Y Junction; previous pin duplicated candidate S33",https://newsonair.gov.in/seven-killed-five-injured-in-road-accidents-in-andhra-pradesh,2,pending,replace_circular_pin,"Use a separately sourced junction/road pin; do not copy S33's candidate-site coordinates"
+ D04,,,"Reported near Boyapalem, Yadlapadu mandal",https://www.andhrajyothy.com/2026/andhra-pradesh/guntur/palnadu-lorry-accident-boyapalem-yadlapadu-two-trucks-catch-fire-drivers-trapped-vvnp-1537801.html,4,pending,missing_coordinates,"Find a defensible point on the relevant NH-16 segment; retain uncertainty"
+-D05,16.256533,80.420309,"Etukuru-road reference pin; report may be off NH-16 mainline",https://m.sakshipost.com/news/andhrapradesh/traffic-dcp-s-daughter-dies-road-accident-481635,3,sensitivity_only,proxy_off_corridor,"Keep in sensitivity analysis unless the incident is independently located on the target corridor"
++D05,16.256533,80.420309,"Etukuru-road reference pin; report may be off NH-16 mainline",https://m.sakshipost.com/news/andhrapradesh/traffic-dcp-s-daughter-dies-road-accident-481635,3,excluded_from_main_sample,proxy_off_corridor,"snapped to Guntur - Parchuru Road; excluded from the main sample unless the incident is independently located on the target corridor"
+ D06,16.089170,80.167220,"Chilakaluripet town-centre reference pin; not the reported bypass crash site",https://newsonair.gov.in/andhra-pradesh-6-killed-10-injured-in-road-accident-on-chilakaluripet-national-highway-in-palnadu/,3,sensitivity_only,town_proxy_not_crash,"Replace with an independently mapped bypass location before including in a primary run"
+--- a/routing_output/routing_point_overrides.csv
++++ b/routing_output/routing_point_overrides.csv
+@@ -3,5 +3,5 @@
+ D02,,,"Reported near Ganapavaram on the Chilakaluripet bypass",https://www.thehansindia.com/andhra-pradesh/tragic-accident-claims-lives-of-five-students-in-palnadu-district-1028662,5,pending,missing_coordinates,"Find an independent pin on/near the reported bypass segment; village centroid alone may be insufficient"
+ D03,,,"Reported near Ankireddypalem Y Junction; previous pin duplicated candidate S33",https://newsonair.gov.in/seven-killed-five-injured-in-road-accidents-in-andhra-pradesh,2,pending,replace_circular_pin,"Use a separately sourced junction/road pin; do not copy S33's candidate-site coordinates"
+ D04,,,"Reported near Boyapalem, Yadlapadu mandal",https://www.andhrajyothy.com/2026/andhra-pradesh/guntur/palnadu-lorry-accident-boyapalem-yadlapadu-two-trucks-catch-fire-drivers-trapped-vvnp-1537801.html,4,pending,missing_coordinates,"Find a defensible point on the relevant NH-16 segment; retain uncertainty"
+-D05,16.256533,80.420309,"Etukuru-road reference pin; report may be off NH-16 mainline",https://m.sakshipost.com/news/andhrapradesh/traffic-dcp-s-daughter-dies-road-accident-481635,3,sensitivity_only,proxy_off_corridor,"Keep in sensitivity analysis unless the incident is independently located on the target corridor"
++D05,16.256533,80.420309,"Etukuru-road reference pin; report may be off NH-16 mainline",https://m.sakshipost.com/news/andhrapradesh/traffic-dcp-s-daughter-dies-road-accident-481635,3,excluded_from_main_sample,proxy_off_corridor,"snapped to Guntur - Parchuru Road; excluded from the main sample unless the incident is independently located on the target corridor"
+ D06,16.089170,80.167220,"Chilakaluripet town-centre reference pin; not the reported bypass crash site",https://newsonair.gov.in/andhra-pradesh-6-killed-10-injured-in-road-accident-on-chilakaluripet-national-highway-in-palnadu/,3,sensitivity_only,town_proxy_not_crash,"Replace with an independently mapped bypass location before including in a primary run"

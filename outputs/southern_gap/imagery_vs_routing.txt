@@ -1,0 +1,34 @@
+FIRST-FIVE GRID: SOUTHERN BYPASS, IMAGERY COMPARED WITH ROUTING
+Imagery: AI-assisted inspection of satellite imagery, spot-checked by a team member; capture date unknown; no screenshots saved; not a field visit.
+Routing: OSRM fastest car routes on its OpenStreetMap graph. Sites are unverified desk candidates.
+
+1. INTERCHANGE AND ACCESS POINTS
+   Observed interchange (16.0734, 80.1396) lies at km 0.89 of the modelled stretch.
+   Distance to access point A1 (16.057636, 80.140878; km -0.87): 1758 m
+   Distance to access point A2 (16.072581, 80.139433; km 0.8): 93 m
+   Distance to access point A3 (16.074797, 80.139507; km 1.05): 156 m
+   Distance to the point where routes left the southbound carriageway (16.072861, 80.139769): 63 m
+   Agreement: the junction OSRM used to turn southbound traffic northward is the interchange seen in the imagery.
+
+2. DOES ANY OBSERVED FEATURE CONTRADICT 'NO CROSSING USED BETWEEN KM 0.8 AND KM 15'?
+   No. The imagery reports a continuous median with no opening observed, and the only feature with ramps is the interchange at km 0.89.
+   14 grade-separated crossings are itemised without visible ramps (the report's summary says 13); 11 of them fall on the modelled stretch, between km 0.35 and km 13.38. A crossing without ramps is not a way between carriageways.
+   Not settled by the imagery, so they could still change this: the frontage strip's tie-ins (km 11.33), the access rules at the Old NH-16 rejoin (km 13.68), the 190 m inspection gap near km 3.31, and the partially obscured stretch at longitude 80.1710 to 80.1790 (about km 9.7 to 10.6).
+
+3. THE OLD NH-16 REJOIN AND THE ROUTES AT THE NORTHERN END
+   Observed rejoin (16.1548, 80.2066): km 13.68, 53 m from the northbound line and 69 m from the southbound line.
+   All four routes to northbound point 14 pass within 53 m of it while running along the mainline; none turns there.
+   No route used Old NH-16 / Chilakaluripet Main Road to reach the northern end: F001 and S17 went through the NH-167A interchange and up the northbound carriageway instead.
+   S26's routes leave its pin on an unnamed road for 0.46 km and merge onto the southbound carriageway at (16.161119, 80.215347), km 14.91. That is 1169 m from the observed rejoin, so it is a different point.
+
+4. OPEN DISCREPANCIES
+   a. Crossing count: the report's summary says 13 grade-separated crossings; 14 are itemised. Not reconciled.
+   b. 5 observed feature(s) lie more than 150 m from the modelled stretch: grade_separated_crossing_no_visible_ramps at (16.098, 80.1432), 446 m; grade_separated_crossing_no_visible_ramps at (16.1003, 80.144), 461 m; grade_separated_crossing_no_visible_ramps at (16.1068, 80.1433), 797 m; stream_or_canal_bridge at (16.1455, 80.1684), 151 m; stream_or_canal_bridge at (16.1585, 80.2098), 205 m. Either the report's approximate coordinates or the OSRM line is off there.
+   c. S28 snap: OSRM snapped the S28 pin 41 m onto a point 0 m from the southbound line, i.e. onto the mainline itself, and its routes start by driving on NH16. The imagery shows a walled plot about 45 m from the mainline edge behind a shoulder/barrier, beside an unpaved strip. OSRM's start point may not be physically reachable from the plot.
+   d. S26 access: OSRM merges S26's access road onto the southbound carriageway 0.46 km from the pin (km 14.91). The imagery reports a raised barrier between the southbound mainline and the east-side service road with no opening visible at the pin, and names the rejoin at km 13.68 as the visible access. Whether a merge exists where OSRM puts it is unverified.
+   e. Rejoin side: the report places the rejoin on the east (southbound) side, but its coordinate is 53 m from the northbound line and 69 m from the southbound line. The coordinate is approximate.
+   f. Shiva Filling Station lead (16.1646, 80.219) is 96 m from the S26 pin. Whether the S26 listing and this lead are the same business is unknown. The lead is in no candidate list.
+   g. F001 and S17: the imagery shows a constructed station at F001 and farmland at the S17 pin, both on Old NH-16. OSRM reaches the northbound carriageway from both in about the same time, because it routes from a road position and knows nothing about what is built there.
+   h. Imagery capture date is unknown, so anything built since would not appear.
+
+Neither check is a field visit. Legal turning rules, signage, one-way restrictions and current operation are not established by either.

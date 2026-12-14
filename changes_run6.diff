@@ -1,0 +1,709 @@
+--- a/segment_coverage.py
++++ b/segment_coverage.py
+@@ -1,8 +1,15 @@
+ #!/usr/bin/env python3
+ """First-Five Grid: segment coverage on the modelled stretch. Reads saved files only; makes NO network calls.
+ 
+-Input: routing_output/corridor_travel_time_matrix_osrm.csv (from corridor_osrm.py matrix) and candidate_sites.csv.
++Input: a saved OSRM corridor matrix (default routing_output/corridor_travel_time_matrix_osrm.csv, from
++corridor_osrm.py matrix) and a site list (default candidate_sites.csv).
+ 
++  python segment_coverage.py                                   # desk baseline -> outputs/desk_baseline/
++  python segment_coverage.py --sites candidate_sites_field.csv --label field_14dec --matrix <new matrix>
++
++A NEW SITE LIST NEEDS A NEW OSRM TABLE FIRST (a network step: corridor_osrm.py matrix --sites ...). This script
++refuses to run if a site in the list is missing from the matrix or has moved since the matrix was built.
++
+ For every scenario column and T = 5, 10, 15 minutes it reports:
+   a. coverage (share of 1 km sample points reachable within T) with all main sites active
+   b. best achievable coverage for p = 1..8 posts by exact enumeration, with greedy and evenly spaced for comparison
+@@ -10,7 +17,8 @@
+ 
+ Read the output with these limits in mind:
+   - All scenario times are ASSUMPTIONS, not measurements.
+-  - Sites are unverified mapped candidates: not visited, not confirmed open, staffed, willing or able to respond.
++  - Sites are unverified mapped candidates unless a census row marks them field-checked: otherwise not visited,
++    not confirmed open, staffed, willing or able to respond.
+   - The sample points lie on a MODELLED STRETCH taken from an OSRM route. It is not official chainage, and points
+     flagged on_NH16_ref_step = False are on another road. Coverage is reported for all points and for the
+     NH16-ref points separately.
+@@ -19,6 +27,7 @@
+ from __future__ import annotations
+ import argparse
+ import itertools
++import re
+ from pathlib import Path
+ 
+ import numpy as np
+@@ -32,6 +41,8 @@
+ SUBSETS = ["all sample points", "NH16-ref sample points only"]
+ SITE_NOTE = "sites are unverified mapped candidates"
+ STRETCH_NOTE = "modelled stretch from an OSRM route; not official chainage"
++DEFAULT_LABEL = "desk_baseline"
++OUTPUT_FILES = ("segment_coverage_all_sites.csv", "segment_coverage_by_posts.csv", "segment_uncovered_stretches.csv")
+ 
+ 
+ def pct(mask: np.ndarray) -> float:
+@@ -71,36 +82,72 @@
+     return chosen
+ 
+ 
+-def main() -> None:
+-    here = Path(__file__).resolve().parent
+-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+-    ap.add_argument("--data-dir", default=str(here))
+-    ap.add_argument("--routing-dir", default=str(here / "routing_output"))
+-    ap.add_argument("--thresholds", default="5,10,15")
+-    ap.add_argument("--max-posts", type=int, default=8)
+-    ap.add_argument("--min-uncovered-km", type=float, default=2.0)
+-    args = ap.parse_args()
+-    rdir = Path(args.routing_dir)
+-    m = pd.read_csv(rdir / "corridor_travel_time_matrix_osrm.csv")
+-    sites = pd.read_csv(Path(args.data_dir) / "candidate_sites.csv")
++def uncovered_runs(uncovered: np.ndarray) -> list[tuple[int, int]]:
++    """Runs of consecutive True values as (first index, last index), in order."""
++    runs, start = [], None
++    for k in range(len(uncovered) + 1):
++        if k < len(uncovered) and uncovered[k]:
++            start = k if start is None else start
++            continue
++        if start is not None:
++            runs.append((start, k - 1))
++            start = None
++    return runs
++
++
++def label_slug(label: str) -> str:
++    slug = re.sub(r"[^A-Za-z0-9_.-]+", "_", label.strip()).strip("._")
++    if not slug:
++        raise ValueError("--label must contain at least one letter or digit")
++    return slug
++
++
++def load_sites(sites_path: Path, matrix: pd.DataFrame, baseline_sites_path: Path) -> tuple[list[str], np.ndarray, str]:
++    """Main sites in pos_km order, checked against the matrix. Returns ids, pos_km and the note describing the sites."""
++    sites = pd.read_csv(sites_path)
++    sites["site_id"] = sites.site_id.astype(str)
+     sites = sites[sites.model_use.eq("main")].sort_values("pos_km")
+-    site_ids = [str(x) for x in sites.site_id if str(x) in set(m.site_id.astype(str))]
+-    missing = [str(x) for x in sites.site_id if str(x) not in site_ids]
++    in_matrix = set(matrix.site_id.astype(str))
++    site_ids = [x for x in sites.site_id if x in in_matrix]
++    missing = [x for x in sites.site_id if x not in in_matrix]
+     if missing:
+-        raise ValueError(f"Main sites missing from the matrix: {missing}. Rerun corridor_osrm.py matrix.")
+-    pos_km = sites.set_index(sites.site_id.astype(str)).loc[site_ids, "pos_km"].to_numpy(float)
++        raise ValueError(f"Main sites missing from the matrix: {missing}. A new site list needs a new OSRM table first: "
++                         f"python corridor_osrm.py matrix --sites {sites_path.name} --matrix-out <new file> (network step).")
++    # A site that has moved needs new routing. Use coordinates stored in the matrix if present; otherwise compare
++    # with the site list the saved matrix was built from.
++    if {"site_latitude", "site_longitude"}.issubset(matrix.columns):
++        ref = matrix.drop_duplicates("site_id").assign(site_id=lambda d: d.site_id.astype(str)).set_index("site_id")[["site_latitude", "site_longitude"]]
++        ref.columns = ["latitude", "longitude"]
++    else:
++        base = pd.read_csv(baseline_sites_path)
++        ref = base.assign(site_id=base.site_id.astype(str)).set_index("site_id")[["latitude", "longitude"]]
++    cur = sites.set_index("site_id")
++    moved = [x for x in site_ids if x in ref.index and (abs(float(cur.at[x, "latitude"]) - float(ref.at[x, "latitude"])) > 1e-6
++                                                         or abs(float(cur.at[x, "longitude"]) - float(ref.at[x, "longitude"])) > 1e-6)]
++    if moved:
++        raise ValueError(f"Sites whose coordinates differ from those the matrix was built with: {moved}. "
++                         "Fetch a new OSRM table for this site list first (network step); coverage was not computed.")
++    pos_km = cur.loc[site_ids, "pos_km"].to_numpy(float)
++    note = SITE_NOTE
++    if "field_checked" in sites.columns:
++        n_fc = int(cur.loc[site_ids, "field_checked"].astype(str).str.lower().eq("yes").sum())
++        note = f"{n_fc} of {len(site_ids)} sites marked field-checked in the census; the rest are unverified mapped candidates"
++    return site_ids, pos_km, note
++
++
++def compute(m: pd.DataFrame, site_ids: list[str], pos_km: np.ndarray, thresholds: list[float], max_posts: int = 8,
++            min_uncovered_km: float = 2.0, site_note: str = SITE_NOTE) -> dict:
++    """Coverage tables from a saved matrix. Pure arithmetic: no file or network access."""
+     pts = (m[["direction", "sequence", "distance_along_modelled_stretch_km", "sample_latitude", "sample_longitude", "on_NH16_ref_step"]]
+            .drop_duplicates(["direction", "sequence"]).sort_values(["direction", "sequence"]).reset_index(drop=True))
+     on16 = pts.on_NH16_ref_step.astype(str).str.lower().eq("true").to_numpy()
+     spacing = float(pts.distance_along_modelled_stretch_km.diff().dropna().abs().replace(0, np.nan).min())
+-    thresholds = [float(x) for x in args.thresholds.split(",") if x.strip()]
+     key = pd.MultiIndex.from_frame(pts[["direction", "sequence"]])
++    have_pos = not np.isnan(pos_km).any()
++    scenarios = [(label, col) for label, col in SCENARIOS if col in m.columns]
++    skipped = [col for _, col in SCENARIOS if col not in m.columns]
+ 
+     all_rows, place_rows, gap_rows = [], [], []
+-    scenarios = [(label, col) for label, col in SCENARIOS if col in m.columns]
+-    for label, col in SCENARIOS:
+-        if col not in m.columns:
+-            print(f"WARNING: scenario column {col} is not in the saved matrix; rerun corridor_osrm.py matrix to add it. Skipped.\n")
+     for label, col in scenarios:
+         wide = m.pivot(index="site_id", columns=["direction", "sequence"], values=col).loc[site_ids, key].to_numpy(float)
+         for T in thresholds:
+@@ -117,13 +164,15 @@
+                 keep = np.ones(len(pts), bool) if subset == SUBSETS[0] else on16
+                 cov = cov_all[:, keep]
+                 ceiling = pct(cov.any(axis=0))
+-                for p in range(1, min(args.max_posts, len(site_ids)) + 1):
++                for p in range(1, min(max_posts, len(site_ids)) + 1):
+                     ex, ex_n, ties = exact_best(cov, p)
+                     gr, gr_n = greedy(cov, p)
+-                    ev = evenly_spaced(pos_km, p)
+-                    ev_n = int(cov[ev].any(axis=0).sum())
++                    ev = evenly_spaced(pos_km, p) if have_pos else []
++                    ev_n = int(cov[ev].any(axis=0).sum()) if have_pos else None
+                     n = cov.shape[1]
+-                    if ex_n == gr_n == ev_n:
++                    if not have_pos:
++                        verdict = ("tie: exact = greedy" if ex_n == gr_n else "exact highest; greedy lower") + "; evenly spaced not computed (a site has no pos_km)"
++                    elif ex_n == gr_n == ev_n:
+                         verdict = "tie: exact = greedy = evenly spaced"
+                     elif ex_n == gr_n:
+                         verdict = "tie: exact = greedy; evenly spaced lower"
+@@ -134,59 +183,90 @@
+                     place_rows.append({
+                         "scenario": label, "T_min": T, "sample_subset": subset, "posts_p": p, "points_in_subset": n,
+                         "exact_best_pct": round(100 * ex_n / n, 2), "greedy_pct": round(100 * gr_n / n, 2),
+-                        "evenly_spaced_pct": round(100 * ev_n / n, 2), "all_main_sites_pct": ceiling, "comparison": verdict,
++                        "evenly_spaced_pct": round(100 * ev_n / n, 2) if have_pos else None, "all_main_sites_pct": ceiling, "comparison": verdict,
+                         "exact_combinations_tied_for_best": ties,
+                         "exact_sites": "|".join(site_ids[i] for i in ex), "greedy_sites": "|".join(site_ids[i] for i in gr),
+                         "evenly_spaced_sites": "|".join(site_ids[i] for i in ev),
+-                        "note": f"{SITE_NOTE}; scenario time is an assumption; {STRETCH_NOTE}; evenly spaced uses provisional pos_km",
++                        "note": f"{site_note}; scenario time is an assumption; {STRETCH_NOTE}; evenly spaced uses provisional pos_km",
+                     })
+             # c. uncovered stretches with all main sites active
+             for d in pts.direction.unique():
+                 g = pts[(pts.direction == d).to_numpy()]
+                 unc = ~any_all[g.index.to_numpy()]
+-                start = None
+-                for k in range(len(g) + 1):
+-                    if k < len(g) and unc[k]:
+-                        start = k if start is None else start
+-                        continue
+-                    if start is not None:
+-                        a, b, npts = g.iloc[start], g.iloc[k - 1], k - start
+-                        length = npts * spacing
+-                        if length > args.min_uncovered_km:
+-                            gap_rows.append({
+-                                "scenario": label, "T_min": T, "direction": d,
+-                                "from_km": a.distance_along_modelled_stretch_km, "to_km": b.distance_along_modelled_stretch_km,
+-                                "uncovered_sample_points": npts, "approx_uncovered_length_km": round(length, 1),
+-                                "start_latitude": a.sample_latitude, "start_longitude": a.sample_longitude,
+-                                "end_latitude": b.sample_latitude, "end_longitude": b.sample_longitude,
+-                                "points_not_on_NH16_ref_step": int((~g.on_NH16_ref_step.astype(str).str.lower().eq("true")).iloc[start:k].sum()),
+-                                "note": f"length = uncovered points x {spacing:g} km spacing (resolution {spacing:g} km); start/end are the first and last uncovered sample points; {STRETCH_NOTE}",
+-                            })
+-                        start = None
+-    a_df, p_df, g_df = pd.DataFrame(all_rows), pd.DataFrame(place_rows), pd.DataFrame(gap_rows)
+-    a_df.to_csv(rdir / "segment_coverage_all_sites.csv", index=False)
+-    p_df.to_csv(rdir / "segment_coverage_by_posts.csv", index=False)
+-    g_df.to_csv(rdir / "segment_uncovered_stretches.csv", index=False)
++                g16 = g.on_NH16_ref_step.astype(str).str.lower().eq("true")
++                for first, last in uncovered_runs(unc):
++                    a, b, npts = g.iloc[first], g.iloc[last], last - first + 1
++                    length = npts * spacing
++                    if length > min_uncovered_km:
++                        gap_rows.append({
++                            "scenario": label, "T_min": T, "direction": d,
++                            "from_km": a.distance_along_modelled_stretch_km, "to_km": b.distance_along_modelled_stretch_km,
++                            "uncovered_sample_points": npts, "approx_uncovered_length_km": round(length, 1),
++                            "start_latitude": a.sample_latitude, "start_longitude": a.sample_longitude,
++                            "end_latitude": b.sample_latitude, "end_longitude": b.sample_longitude,
++                            "points_not_on_NH16_ref_step": int((~g16).iloc[first:last + 1].sum()),
++                            "note": f"length = uncovered points x {spacing:g} km spacing (resolution {spacing:g} km); start/end are the first and last uncovered sample points; {STRETCH_NOTE}",
++                        })
++    return {"all_sites": pd.DataFrame(all_rows), "by_posts": pd.DataFrame(place_rows), "uncovered": pd.DataFrame(gap_rows),
++            "points": pts, "on16": on16, "spacing": spacing, "scenarios": scenarios, "skipped_columns": skipped}
+ 
++
++def run(matrix_path: Path, sites_path: Path, baseline_sites_path: Path, out_root: Path, label: str = DEFAULT_LABEL,
++        thresholds: list[float] | None = None, max_posts: int = 8, min_uncovered_km: float = 2.0, quiet: bool = False) -> Path:
++    thresholds = thresholds or [5.0, 10.0, 15.0]
++    m = pd.read_csv(matrix_path)
++    site_ids, pos_km, site_note = load_sites(sites_path, m, baseline_sites_path)
++    res = compute(m, site_ids, pos_km, thresholds, max_posts, min_uncovered_km, site_note)
++    a_df, p_df, g_df = res["all_sites"], res["by_posts"], res["uncovered"]
++    out_dir = out_root / label_slug(label)
++    out_dir.mkdir(parents=True, exist_ok=True)
++    a_df.to_csv(out_dir / OUTPUT_FILES[0], index=False)
++    p_df.to_csv(out_dir / OUTPUT_FILES[1], index=False)
++    g_df.to_csv(out_dir / OUTPUT_FILES[2], index=False)
++    (out_dir / "run_info.txt").write_text(
++        f"label: {label}\nsites file: {sites_path.name}\nmatrix file: {matrix_path.name}\nmain sites ({len(site_ids)}): {' '.join(site_ids)}\n"
++        f"sites: {site_note}\nscenario times: assumptions, not measurements\nstretch: {STRETCH_NOTE}\n", encoding="utf-8")
++    if quiet:
++        return out_dir
++    pts, on16, spacing = res["points"], res["on16"], res["spacing"]
++    for col in res["skipped_columns"]:
++        print(f"WARNING: scenario column {col} is not in the saved matrix; rerun corridor_osrm.py matrix to add it. Skipped.\n")
+     pd.set_option("display.width", 250); pd.set_option("display.max_rows", 500); pd.set_option("display.max_colwidth", 60)
+-    print("SEGMENT COVERAGE ON THE MODELLED STRETCH: modelled reachability of 1 km sample points, not crash coverage")
+-    print(f"Limits: {SITE_NOTE}; all scenario times are assumptions; {STRETCH_NOTE}.")
++    print(f"SEGMENT COVERAGE ON THE MODELLED STRETCH [{label}]: modelled reachability of 1 km sample points, not crash coverage")
++    print(f"Limits: {site_note}; all scenario times are assumptions; {STRETCH_NOTE}.")
+     print(f"Sample points: {len(pts)} ({int(on16.sum())} on an NH16-ref step, {int((~on16).sum())} on another road); main sites: {len(site_ids)}; spacing {spacing:g} km\n")
+     print("(a) COVERAGE WITH ALL MAIN SITES ACTIVE (% of sample points within T)")
+     print(a_df.to_string(index=False))
+     for subset in SUBSETS:
+         print(f"\n(b) COVERAGE BY NUMBER OF POSTS, {subset.upper()} (% of points; exact / greedy / evenly spaced)")
+-        for label, _ in scenarios:
+-            sub = p_df[(p_df.sample_subset == subset) & (p_df.scenario == label)]
+-            print(f"\n  {label}")
++        for label_s, _ in res["scenarios"]:
++            sub = p_df[(p_df.sample_subset == subset) & (p_df.scenario == label_s)]
++            print(f"\n  {label_s}")
+             print(sub[["T_min", "posts_p", "exact_best_pct", "greedy_pct", "evenly_spaced_pct", "all_main_sites_pct", "comparison", "exact_sites"]].to_string(index=False))
+-    print(f"\n(c) UNCOVERED STRETCHES LONGER THAN {args.min_uncovered_km:g} km WITH ALL MAIN SITES ACTIVE")
+-    if len(g_df):
+-        print(g_df.drop(columns=["note"]).to_string(index=False))
+-    else:
+-        print("  none")
+-    print(f"\nWrote {rdir / 'segment_coverage_all_sites.csv'}, {rdir / 'segment_coverage_by_posts.csv'}, {rdir / 'segment_uncovered_stretches.csv'}")
++    print(f"\n(c) UNCOVERED STRETCHES LONGER THAN {min_uncovered_km:g} km WITH ALL MAIN SITES ACTIVE")
++    print(g_df.drop(columns=["note"]).to_string(index=False) if len(g_df) else "  none")
++    print(f"\nWrote {', '.join(str(out_dir / f) for f in OUTPUT_FILES)}")
++    return out_dir
+ 
+ 
++def main() -> None:
++    here = Path(__file__).resolve().parent
++    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
++    ap.add_argument("--data-dir", default=str(here))
++    ap.add_argument("--routing-dir", default=str(here / "routing_output"))
++    ap.add_argument("--sites", default=None, help="Site list CSV (default: candidate_sites.csv in --data-dir). A new list needs a new OSRM table first.")
++    ap.add_argument("--matrix", default=None, help="Saved corridor matrix (default: corridor_travel_time_matrix_osrm.csv in --routing-dir)")
++    ap.add_argument("--label", default=DEFAULT_LABEL, help="Name of this run; outputs go to <out-root>/<label>/")
++    ap.add_argument("--out-root", default=str(here / "outputs"))
++    ap.add_argument("--thresholds", default="5,10,15")
++    ap.add_argument("--max-posts", type=int, default=8)
++    ap.add_argument("--min-uncovered-km", type=float, default=2.0)
++    args = ap.parse_args()
++    data_dir, rdir = Path(args.data_dir), Path(args.routing_dir)
++    run(Path(args.matrix) if args.matrix else rdir / "corridor_travel_time_matrix_osrm.csv",
++        Path(args.sites) if args.sites else data_dir / "candidate_sites.csv", data_dir / "candidate_sites.csv",
++        Path(args.out_root), args.label, [float(x) for x in args.thresholds.split(",") if x.strip()], args.max_posts, args.min_uncovered_km)
++
++
+ if __name__ == "__main__":
+     main()
+--- a/corridor_osrm.py
++++ b/corridor_osrm.py
+@@ -354,8 +354,10 @@
+     print("\n".join(report))
+ 
+ 
+-def matrix(data_dir: Path, out: Path, osrm_base: str) -> None:
+-    sites = pd.read_csv(data_dir / "candidate_sites.csv")
++def matrix(data_dir: Path, out: Path, osrm_base: str, sites_path: Path | None = None, matrix_out: Path | None = None) -> None:
++    """OSRM tables from every main site to every sample point. A new site list (--sites) needs this network step
++    before segment_coverage.py can be run for it; write it to its own file with --matrix-out."""
++    sites = pd.read_csv(sites_path or data_dir / "candidate_sites.csv")
+     sites = sites[sites.model_use.eq("main")].dropna(subset=["latitude", "longitude"]).copy()
+     pts = pd.read_csv(out / "corridor_sample_points.csv")
+     ns = len(sites)
+@@ -393,7 +395,9 @@
+                               "snap_flag": f"CHECK: snapped more than {SAMPLE_SNAP_FLAG_M:g} m" if sd is None or float(sd) > SAMPLE_SNAP_FLAG_M else ""})
+                 for i, sr in enumerate(sites.itertuples()):
+                     sec, m = dur[i][j], dist[i][j]
+-                    rows.append({"site_id": str(sr.site_id), "site_name": sr.name, "site_status": SITE_STATUS, "direction": direction,
++                    rows.append({"site_id": str(sr.site_id), "site_name": sr.name,
++                                 "site_status": "field-checked (census)" if str(getattr(sr, "field_checked", "")).lower() == "yes" else SITE_STATUS,
++                                 "site_latitude": float(sr.latitude), "site_longitude": float(sr.longitude), "direction": direction,
+                                  "sequence": p.sequence, "distance_along_modelled_stretch_km": p.distance_along_modelled_stretch_km,
+                                  "sample_latitude": p.latitude, "sample_longitude": p.longitude,
+                                  "on_NH16_ref_step": getattr(p, "on_NH16_ref_step", ""),
+@@ -406,9 +410,11 @@
+     mat = pd.DataFrame(rows)
+     mat["scenario_columns_note"] = R.SCENARIO_NOTE
+     mat["stretch_note"] = LABEL
+-    mat.to_csv(out / "corridor_travel_time_matrix_osrm.csv", index=False)
++    target = matrix_out or out / "corridor_travel_time_matrix_osrm.csv"
++    mat.to_csv(target, index=False)
+     sn = pd.DataFrame(snaps)
+-    sn.to_csv(out / "corridor_sample_snap_audit.csv", index=False)
++    sn.to_csv(target.with_name(target.stem.replace("travel_time_matrix_osrm", "sample_snap_audit") + ".csv") if matrix_out else out / "corridor_sample_snap_audit.csv", index=False)
++    print(f"Wrote {target}")
+     flagged = sn[sn.snap_flag.ne("")]
+     print(f"Requests: {n_req}; sites: {ns} ({SITE_STATUS}); sample points: {len(pts)}; pairs: {len(mat)}; routable: {int(mat.pair_routable.sum())}")
+     print(f"Sample points snapped more than {SAMPLE_SNAP_FLAG_M:g} m: {len(flagged)}; largest snap {pd.to_numeric(sn.snap_distance_m).max():.1f} m")
+@@ -423,9 +429,15 @@
+     ap.add_argument("--data-dir", default=str(here))
+     ap.add_argument("--out-dir", default=str(here / "routing_output"))
+     ap.add_argument("--osrm-base", default=R.DEFAULT_OSRM)
++    ap.add_argument("--sites", default=None, help="matrix only: site list CSV (default candidate_sites.csv)")
++    ap.add_argument("--matrix-out", default=None, help="matrix only: where to write the matrix for a non-default site list")
+     args = ap.parse_args()
+     try:
+-        (build if args.command == "build" else matrix)(Path(args.data_dir).resolve(), Path(args.out_dir).resolve(), args.osrm_base)
++        if args.command == "build":
++            build(Path(args.data_dir).resolve(), Path(args.out_dir).resolve(), args.osrm_base)
++        else:
++            matrix(Path(args.data_dir).resolve(), Path(args.out_dir).resolve(), args.osrm_base,
++                   Path(args.sites).resolve() if args.sites else None, Path(args.matrix_out).resolve() if args.matrix_out else None)
+     except RouteLeavesNH16 as exc:
+         raise SystemExit(f"STOPPED: {exc}")
+ 
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -1,3 +1,4 @@
+ pandas==3.1.2
+ requests==2.34.2
+ numpy==2.5.5
++pytest==9.2.0
+--- a/README.md
++++ b/README.md
+@@ -1,125 +1,280 @@
+-# First-Five Grid — Local OSM/OSRM Routing Kit
++# First-Five Grid
+ 
+-This kit is designed to run on the team's Mac or another computer with internet access. **No live OpenStreetMap, Nominatim, Overpass, or OSRM request was executed when this package was prepared.** The script creates the route output only when it is run locally.
++A desk-built model of how much of National Highway 16 between Chilakaluripet and Vijayawada (Andhra Pradesh) could be reached within 5, 10 or 15 minutes from mapped roadside sites, with a map and a dispatch **simulation** on top.
+ 
+-## What this does
++Read every number here with four limits in mind:
+ 
+-- Queries Nominatim for *suggestions* for ambiguous crash locations. Suggestions are never automatically accepted as crash coordinates.
+-- Queries Overpass for mapped roadside facilities and named NH-16/NH-5 ways over the working corridor bounding box.
+-- Filters roadside facilities against a rough polyline made from the current candidate pins, to prioritise manual review. This is not a verified NH-16 centreline.
+-- Uses the public OSRM driving profile to obtain a road-network route-time and distance matrix between the 16 current candidate site pins and demand points for which coordinates exist.
+-- Records OSRM snapping distance and road name, so suspicious endpoints can be reviewed.
+-- Writes a nearest-three-site list for each routed demand reference point.
+-- Keeps missing coordinates visible in `pending_demand_points.csv` instead of inventing them.
++- **Sites are unverified mapped candidates.** They are fuel stations and one toll plaza taken from brand locator pages. None has been visited. Nothing here shows a site is open, staffed, trained, willing or permitted to respond. A site counts as field-checked only when a census row says so.
++- **Scenario times are assumptions,** not measurements.
++- **The corridor is a modelled stretch** taken from an OSRM route. It is not official chainage.
++- **Coverage means modelled reachability of points on a line.** It is not crash coverage, not a response time, and not an estimate of lives saved.
+ 
+-## What this does not do
++## 1. Theme and problem
+ 
+-- It does not verify a crash's exact location. Current coordinates may be settlement, junction or business reference pins.
+-- It does not verify the candidate site is open, staffed, willing, trained or legally able to send a responder.
+-- It does not model emergency vehicle speeds, live traffic or actual first-aid arrival.
+-- It does not contact real people or emergency services.
+-- It does not prove a coverage improvement or estimate lives saved.
+-- It does not obtain the unavailable NHAI blackspot schedule.
++- TODO(team): state the organisers' theme and the problem statement in their wording. The files record only that this is a road-safety hackathon entry called "First-Five Grid".
++- Stretch studied: NH-16 from the Chilakaluripet bypass to Tadepalli, on the approach to Vijayawada.
++- Question the kit answers: if people at existing roadside sites were asked to go to a crash, which parts of the highway could they reach within 5, 10 or 15 minutes, how many posts would be needed, and where are the gaps?
++- What is not established: whether anyone at these sites can or will respond. `field_verification_only.csv` lists what only field work can settle (night staffing, first-aid kit, training, willingness, legal access, measured travel time, real alert response). Every item is still "Not completed".
+ 
+-## 1. Install
++## 2. Solution overview
+ 
+-**Python 3.12 or newer is required** (the versions pinned in `requirements.txt` need it; the kit was last run on Python 3.12.16). The macOS system Python 3.9 will not work: it cannot complete the TLS handshake with the public OSRM server.
++- **Routing layer** (network): candidate sites and a 1 km sampling of both carriageways are sent to the public OSRM server, giving a road-network travel time from every main site to every sample point.
++- **Coverage layer** (offline): for three assumed scenarios and three thresholds it reports the share of sample points within reach, the best set of 1 to 8 posts by exact enumeration (with greedy and evenly spaced placement for comparison), and every uncovered stretch longer than 2 km.
++- **Map** (`outputs/map.html`): both carriageways with each sample point coloured covered or uncovered, switchable by scenario, threshold and number of posts; candidate sites; uncovered stretches; the Old NH16 Road section; crash reference pins drawn as approximate.
++- **Dispatch demo** (same page): a **SIMULATION**. Clicking a sample point lists the three nearest main sites, shows a simulated alert with a 60-second acknowledgement window, reassigns on "no response", and keeps a downloadable event log. Nothing is sent to any person or service.
++- **Field census import**: a template and an importer so a field pass can replace desk pins with checked ones.
+ 
++## 3. How it works
++
++1. `candidate_sites.csv` holds 16 mapped candidate sites; 14 are `main` and 2 (`S17`, `S02`) are `sensitivity_only` because their pins snapped to other roads.
++2. `corridor_osrm.py build` geocodes the route ends with Nominatim, requests one OSRM route in each direction, checks the step refs and names, clips each route to the stretch between the points nearest S17 and S30, and samples a point every 1 km (76 per direction).
++3. `corridor_osrm.py matrix` fetches OSRM table times from every main site to every sample point (under 100 coordinates per request, one second between requests).
++4. Three scenario columns are derived, **all assumptions**:
++   - car: OSRM car-profile road time plus an assumed 1-minute departure delay;
++   - two-wheeler: OSRM road distance at an assumed 45 km/h average plus an assumed 3-minute delay;
++   - two-wheeler sensitivity: OSRM road distance at an assumed 60 km/h plus an assumed 2-minute delay.
++5. `segment_coverage.py` counts a sample point as covered when some site in the set has a scenario time at or below the threshold. "Exact" tries every combination of p sites; "greedy" adds the best next site one at a time; "evenly spaced" picks sites nearest equal intervals of the provisional `pos_km`. Ties are reported as ties.
++6. `build_map.py` embeds the same matrix in one HTML page, so the page recomputes coverage itself and agrees with the tables.
++
++**The modelled stretch.** The northern ~10 km of the modelled stretch lacks an NH16 ref in OpenStreetMap. It runs on the road named "Vijayawada - Mangalagiri Road - Old NH16 Road" and was accepted on the basis of the road name, site positions and the tender's chainage range, pending field confirmation. Sample points on it are flagged "named Old NH16 Road, no NH16 ref tag; alignment to be confirmed in the field on 14 Dec", and coverage is reported both for all points and for NH16-ref points only. The Service Road steps and U-turn produced by routing through the S30 pin are dropped, so the stretch ends where the Old NH16 Road step ends; S29 and S30 sit about 1.5 km beyond that end.
++
++**Crash pins.** Six news-derived incidents are in `crash_demand_main.csv`. Only D01 and D06 are routed, both to approximate proxy pins (a settlement pin and a town-centre pin). D02, D03 and D04 have no pin and stay pending; D05 is excluded from the main sample (its pin snapped to Guntur - Parchuru Road). Crash pins are entered only by the team after checking; no script chooses one.
++
++## 4. Setup and run steps
++
++**Python 3.12 or newer is required** (the versions pinned in `requirements.txt` need it; last run on Python 3.12.16). The macOS system Python 3.9 will not work: it cannot complete the TLS handshake with the public OSRM server.
++
+ ```bash
+-cd First-Five_Grid_OSM_Routing_Kit
+-python3 -m venv .venv
++python3.12 -m venv .venv
+ source .venv/bin/activate
+ python -m pip install -r requirements.txt
+ ```
+ 
+-## 2. Create the editable coordinate-review file
++**Rebuild every table and the map from the saved matrices (no network access):**
+ 
+ ```bash
+-python run_osm_routing.py prepare
++python reproduce.py
+ ```
+ 
+-This creates `routing_output/routing_point_overrides.csv`. It preserves the current proxy warnings. For the most useful full matrix, manually locate and enter defensible coordinates for D02 (Ganapavaram/NH-16 bypass), D03 (independent Ankireddypalem Y Junction pin), and D04 (Boyapalem/NH-16). Replace D06's town-centre pin with a better-supported bypass reference if one can be established. Record source URL and coordinate basis, and retain uncertainty. If you cannot establish a point, leave it blank.
++Then open `outputs/map.html` in a browser. The page needs an internet connection for the Leaflet library and background tiles; the data is inside the file.
+ 
+-The initial file permits exploration of existing pins, but flags D03/D05/D06 as sensitivity-only or otherwise questionable. Do not use these proxy pins as if they were confirmed crash locations.
++**Run the tests:**
+ 
+-## 3. Ask Nominatim for candidate place matches
+-
+ ```bash
+-python run_osm_routing.py geocode-suggestions
++python -m pytest -q
+ ```
+ 
+-Output: `routing_output/geocode_suggestions.csv`.
++**Coverage for another site list.** `segment_coverage.py --sites <file> --label <text>` writes its tables to `outputs/<label>/`. **A new site list needs a new OSRM table first, which is a network step:** new or moved sites have no travel times in the saved matrix, and the script refuses to run rather than reuse stale ones.
+ 
+-This respects a one-request-per-second pause. Geocoding results are **suggestions**. In particular, a village-centre pin is not necessarily a crash point on the highway. Review the candidate against the original report and the map before copying it into `routing_point_overrides.csv`.
++```bash
++python import_census.py census_14dec.csv
++python corridor_osrm.py matrix --sites candidate_sites_field.csv --matrix-out routing_output/corridor_travel_time_matrix_osrm_field.csv
++python segment_coverage.py --sites candidate_sites_field.csv --matrix routing_output/corridor_travel_time_matrix_osrm_field.csv --label field_14dec
++python build_map.py --sites candidate_sites_field.csv --matrix routing_output/corridor_travel_time_matrix_osrm_field.csv --label "field census 14 Dec"
++```
+ 
+-## 4. Fetch mapped roadside facilities and named road ways
++**Field census.** Copy `census_template.csv`, fill one row per thing seen, and run `import_census.py` on it. Allowed `type` values: fuel, dhaba, restaurant, police, toll, hospital, median_opening, km_stone. Allowed `side` values: towards_vijayawada, towards_chilakaluripet. `on_main_road_or_service_road` takes main_road or service_road; `open_when_passed` takes yes, no or unknown. Rows with errors are reported and listed in `census_import_report.csv`; they are never dropped silently. `census_EXAMPLE_not_real.csv` shows the format with made-up rows at 0.0, 0.0; no script reads it by default and the importer refuses it unless `--allow-example` and an explicit `--out-dir` are given.
+ 
++**Network steps (only when new data is wanted).** These call public servers; if one rejects or rate-limits a request, stop and try later. Do not loop retries.
++
+ ```bash
++python run_osm_routing.py prepare
++python run_osm_routing.py geocode-suggestions
+ python run_osm_routing.py fetch-sites
++python run_osm_routing.py route-matrix
++python corridor_osrm.py build
++python corridor_osrm.py matrix
+ ```
+ 
+-Outputs:
+-- `osm_facilities_bbox.csv`: mapped facilities in the bounding box.
+-- `osm_facilities_near_approx_corridor.csv`: facilities within the configured distance of a rough axis through existing candidate pins.
+-- `osm_named_nh16_ways.geojson`: named/ref-tagged NH-16/NH-5 way geometries found by the query, with a `centreline_role` property.
+-- `osm_facilities_near_nh16.csv`: facilities within 500 m of the OSM centreline (ways whose ref has the token NH16, plus flagged trunk/motorway gap-fill ways).
+-- `nh16_centreline_gaps.csv`: every centreline gap longer than 1 km and the trunk/motorway ways used to fill it. Gap-fill ways are not confirmed as NH-16.
+-- `candidate_site_centreline_check.csv`: each candidate pin's distance to the centreline and to the service road beside it.
+-- `raw/`: every API response, timestamped.
++Do not use NHAI 1033, 108 or 112 for testing, and do not contact any site or emergency service from this kit.
+ 
+-**Phone tags are stripped from saved raw responses.** Any key containing phone, mobile, whatsapp, fax or telephone is deleted before a response is written to `routing_output/raw/`, and no phone number is written to any CSV. Each saved file records how many such fields were removed; the response is otherwise unmodified.
++## 5. Data and components list
+ 
+-The axis filter is a convenience for triage, not proof that a facility fronts NH-16. Inspect names, pins, one-way/service-road access and road geometry manually. OSM can omit facilities or have outdated tags. Attribution: © OpenStreetMap contributors, ODbL.
++Inputs:
+ 
+-## 5. Build the OSRM road-routing matrix
++| File | What it is |
++|---|---|
++| `candidate_sites.csv` | 16 mapped candidate sites with source link, confidence and notes; `model_use` is main or sensitivity_only |
++| `crash_demand_main.csv` | 6 news-derived incidents; coordinates are approximate proxies or blank |
++| `crash_demand_sensitivity.csv` | 6 further incidents kept for sensitivity only (undated or pre-2023) |
++| `routing_point_overrides.csv` | the reviewed crash-pin file: pending, excluded or proxy status per incident |
++| `geocode_queries.csv` | place-name queries used for suggestions only |
++| `field_verification_only.csv` | what cannot be known from desk research; all "Not completed" |
++| `census_template.csv`, `census_EXAMPLE_not_real.csv` | field census template and a made-up example |
+ 
+-```bash
+-python run_osm_routing.py route-matrix
+-```
++Scripts:
+ 
+-Outputs:
+-- `routing_output/travel_time_matrix_osrm.csv`
+-- `routing_output/routing_snap_audit.csv`
+-- `routing_output/demand_routing_points_used.csv`
+-- `routing_output/pending_demand_points.csv`
+-- `routing_output/nearest_three_sites_by_incident.csv`
+-- `routing_output/candidate_sites_routed.csv`
+-- `routing_output/routing_run_summary.txt`
++| Script | Network | Purpose |
++|---|---|---|
++| `run_osm_routing.py` | yes | geocode suggestions, OSM facility fetch, site-to-crash-pin OSRM matrix |
++| `corridor_osrm.py` | yes | corridor geometry, 1 km sample points, site-to-sample-point OSRM matrix |
++| `segment_coverage.py` | no | coverage tables for any site list and label |
++| `compare_routed_placements.py` | no | placement comparison on the crash-pin matrix (pipeline check only) |
++| `import_census.py` | no | validate and import a field census |
++| `build_map.py` | no | `outputs/map.html` |
++| `reproduce.py` | no (blocked) | rebuild all tables and the map, and compare with the saved run-5 tables |
++| `tests/test_coverage.py` | no | arithmetic tests on a hand-made fixture, and a reproduce check |
+ 
+-The matrix contains the road-network estimate from each candidate pin to each demand reference pin that has coordinates. The road travel time itself is kept in `road_travel_time_min`. Scenario columns are added, and **all are assumptions, not measurements** (a third, `assumed_sensitivity_two_wheeler_60kmh_plus_2min_delay_min`, is a sensitivity at an assumed 60 km/h plus an assumed two-minute delay): `assumed_scenario_osrm_car_time_plus_1min_delay_min` (OSRM car-profile road time plus an assumed one-minute departure delay) and `assumed_scenario_two_wheeler_45kmh_plus_3min_delay_min` (OSRM road distance at an assumed 45 km/h two-wheeler average plus an assumed three-minute departure delay). Change an assumption only by documenting why. A demand row whose `route_use` starts with `excluded` is kept in `excluded_demand_points.csv` and is not routed.
++Saved outputs (`routing_output/`): the corridor GeoJSON for each direction, `corridor_sample_points.csv`, `corridor_step_audit.csv`, `corridor_route_check.txt`, `corridor_site_offsets.csv`, `corridor_travel_time_matrix_osrm.csv`, `corridor_sample_snap_audit.csv`, the saved run-5 tables `segment_*.csv`, the crash-pin matrix `travel_time_matrix_osrm.csv` with its snap audit, pending and excluded lists, and `raw/` with every API response, timestamped. The `*_REJECTED_route` files record a route that was rejected before the Old NH16 Road steps were accepted.
+ 
+-If you also want GeoJSON shapes for the fastest route per demand (one additional OSRM request per demand), run:
++**Phone tags are stripped from saved raw responses.** Any key containing phone, mobile, whatsapp, fax or telephone is deleted before a response is written to `routing_output/raw/`, no phone number is written to any CSV, and the census importer removes phone-like numbers from notes.
+ 
+-```bash
+-python run_osm_routing.py route-matrix --route-geometries --max-routes-per-demand 1
+-```
++Rebuilt outputs (`outputs/`): `desk_baseline/` coverage tables, `crash_pin_pipeline_check/` (partial proxy-pin sample; a pipeline check, not a result), and `map.html`.
+ 
+-Inspect `routing_snap_audit.csv` before trusting the matrix. Investigate snap distances over 150 m, empty road names, wrong carriageways, service-road connections and endpoints that may have snapped to the wrong road. OSRM follows its mapped routing graph; it does not know whether an apparent road connection is correct if OSM data is wrong.
++## 6. Results (tests, conditions, numbers, failure cases)
+ 
+-## 6. Corridor geometry and segment coverage from OSRM (used while Overpass is unavailable)
++### Desk baseline, 13 Dec 2026, unverified candidate sites
+ 
+-```bash
+-python corridor_osrm.py build      # 2 Nominatim + 2 OSRM route requests
+-python corridor_osrm.py matrix     # OSRM tables, under 100 coordinates per request, 1 s pause
+-python segment_coverage.py         # reads saved files only; no network calls
+-```
++Conditions: public OSRM server, driving profile, OpenStreetMap road graph; 14 main sites (unverified mapped candidates); 152 sample points at 1 km spacing on a modelled stretch of 75.41 km northbound and 75.47 km southbound; 130 points on NH16-ref steps, 21 on the accepted Old NH16 Road section, 1 on an unnamed link. No sample point snapped more than 20 m. These are the run-5 figures, and `reproduce.py` rebuilds them byte for byte.
+ 
+-`build` geocodes Ongole as the southern end and "Kanaka Durga Varadhi, Vijayawada" as the northern end (only if Nominatim returns a bridge or road feature; otherwise "Benz Circle, Vijayawada" with the S30 pin as a waypoint), requests one OSRM route in each direction, stops without replacing the corridor files if the route uses any road other than NH16-ref steps or the accepted Old NH16 Road steps between the Chinakakani pin (S01) and the northern end, clips each between the points nearest candidate pins S17 and S30, and samples a point every 1 km. Outputs: `corridor_northbound.geojson`, `corridor_southbound.geojson`, `corridor_sample_points.csv`, `corridor_step_audit.csv`, `corridor_route_check.txt`, `corridor_endpoints_geocoded.csv`, `corridor_site_offsets.csv`. `matrix` writes `corridor_travel_time_matrix_osrm.csv` and `corridor_sample_snap_audit.csv`. `segment_coverage.py` writes `segment_coverage_all_sites.csv`, `segment_coverage_by_posts.csv` and `segment_uncovered_stretches.csv`.
++Coverage with all 14 main sites active (share of sample points within T):
+ 
+-**The northern ~10 km of the modelled stretch lacks an NH16 ref in OpenStreetMap.** It runs on the road named "Vijayawada - Mangalagiri Road - Old NH16 Road" and was accepted on the basis of the road name, site positions and the tender's chainage range, pending field confirmation. Sample points on it are flagged "named Old NH16 Road, no NH16 ref tag; alignment to be confirmed in the field on 14 Dec". The Service Road steps and U-turn produced by routing through the S30 pin are dropped, so the stretch ends where the Old NH16 Road step ends.
++| Scenario (assumption) | T (min) | All 152 points | NH16-ref points (130) | Northbound | Southbound |
++|---|---|---|---|---|---|
++| Car: OSRM car time + 1 min | 5 | 34.21% | 31.54% | 26.32% | 42.11% |
++| Car: OSRM car time + 1 min | 10 | 82.89% | 80.00% | 75.00% | 90.79% |
++| Car: OSRM car time + 1 min | 15 | 91.45% | 90.00% | 82.89% | 100.00% |
++| Two-wheeler: 45 km/h + 3 min | 5 | 5.26% | 6.15% | 5.26% | 5.26% |
++| Two-wheeler: 45 km/h + 3 min | 10 | 49.34% | 43.08% | 48.68% | 50.00% |
++| Two-wheeler: 45 km/h + 3 min | 15 | 75.00% | 70.77% | 71.05% | 78.95% |
++| Two-wheeler sensitivity: 60 km/h + 2 min | 5 | 24.34% | 20.00% | 21.05% | 27.63% |
++| Two-wheeler sensitivity: 60 km/h + 2 min | 10 | 69.74% | 64.62% | 65.79% | 73.68% |
++| Two-wheeler sensitivity: 60 km/h + 2 min | 15 | 87.50% | 85.38% | 80.26% | 94.74% |
+ 
+-The clipped line is a **modelled stretch**, not official chainage. Check `corridor_route_check.txt` before using it: wherever the route leaves NH16, the sample points are flagged `on_NH16_ref_step = False`, and coverage is reported both for all points and for NH16-ref points only. All scenario times are assumptions (including the 60 km/h two-wheeler sensitivity column), the sites are unverified mapped candidates, and the figures are modelled reachability of points on a line, not crash coverage or response performance. No request is retried; any server rejection stops the run.
++Coverage by number of posts:
+ 
+-## The current data situation
++Car: OSRM car time + 1 min (exact / greedy / evenly spaced, % of all sample points):
+ 
+-The supplied main demand file has six news-derived incidents. D02 and D04 have no source coordinates. D01 is a settlement reference pin; D03 shares a candidate-site coordinate; D05 may be off the target NH-16 alignment; D06 is currently a town-centre reference for a bypass crash. Thus the first run will intentionally be partial or proxy-based. Route matrices for these pins are useful for identifying road-network issues, not for a headline result.
++| Posts | T = 5 | T = 10 | T = 15 |
++|---|---|---|---|
++| 1 | 6.6 / 6.6 / 4.0 | 22.4 / 22.4 / 20.4 | 38.2 / 38.2 / 35.5 |
++| 2 | 13.2 / 13.2 / 9.9 | 40.8 / 40.8 / 33.5 | 72.4 / 72.4 / 71.0 |
++| 3 | 18.4 / 18.4 / 7.9 | 56.6 / 56.6 / 46.7 | 88.2 / 86.2 / 74.3 |
++| 4 | 22.4 / 22.4 / 7.9 | 71.7 / 71.7 / 54.0 | 91.5 / 89.5 / 84.9 |
++| 5 | 25.7 / 25.7 / 19.1 | 78.3 / 78.3 / 70.4 | 91.5 / 91.5 / 88.2 |
++| 6 | 28.9 / 28.9 / 24.3 | 81.6 / 81.6 / 75.0 | 91.5 / 91.5 / 88.2 |
++| 7 | 30.9 / 30.9 / 19.7 | 82.9 / 82.9 / 75.0 | 91.5 / 91.5 / 88.2 |
++| 8 | 32.9 / 32.9 / 21.7 | 82.9 / 82.9 / 72.4 | 91.5 / 91.5 / 88.2 |
+ 
+-Use **incident count as the primary coverage measure** and death-weighted coverage only as a secondary descriptor. Expect MCLP to tie greedy on this small sample; report the result, do not manufacture a win. Keep sensitivity cases and uncertain incidents explicit.
++Two-wheeler: 45 km/h + 3 min (exact / greedy / evenly spaced, % of all sample points):
+ 
+-## Public-service cautions
++| Posts | T = 5 | T = 10 | T = 15 |
++|---|---|---|---|
++| 1 | 2.0 / 2.0 / 0.0 | 7.9 / 7.9 / 5.9 | 16.4 / 16.4 / 15.8 |
++| 2 | 3.3 / 3.3 / 2.6 | 15.8 / 15.8 / 13.2 | 32.2 / 32.2 / 28.3 |
++| 3 | 4.6 / 4.6 / 0.0 | 23.0 / 23.0 / 15.8 | 48.0 / 48.0 / 43.4 |
++| 4 | 5.3 / 5.3 / 0.7 | 28.9 / 28.9 / 21.1 | 62.5 / 58.5 / 57.2 |
++| 5 | 5.3 / 5.3 / 2.6 | 34.2 / 34.2 / 30.3 | 69.7 / 65.8 / 63.8 |
++| 6 | 5.3 / 5.3 / 4.0 | 39.5 / 39.5 / 36.8 | 73.7 / 70.4 / 69.1 |
++| 7 | 5.3 / 5.3 / 2.6 | 44.7 / 44.7 / 34.9 | 74.3 / 74.3 / 69.7 |
++| 8 | 5.3 / 5.3 / 2.0 | 47.4 / 47.4 / 34.2 | 75.0 / 75.0 / 67.8 |
+ 
+-Use the public OSRM and Overpass endpoints responsibly. If a service rejects requests or returns a rate limit, stop and retry later, or use an approved local/provider instance. Do not loop repeated requests or scrape more than the project needs. Do not use NHAI 1033, 108 or 112 for testing.
++Two-wheeler sensitivity: 60 km/h + 2 min (exact / greedy / evenly spaced, % of all sample points):
+ 
+-## Explicit field limitation
++| Posts | T = 5 | T = 10 | T = 15 |
++|---|---|---|---|
++| 1 | 4.6 / 4.6 / 2.0 | 14.5 / 14.5 / 13.2 | 27.0 / 27.0 / 26.3 |
++| 2 | 7.9 / 7.9 / 5.3 | 28.3 / 28.3 / 24.3 | 54.0 / 54.0 / 49.3 |
++| 3 | 11.2 / 11.2 / 5.3 | 42.1 / 42.1 / 36.2 | 74.3 / 69.1 / 67.8 |
++| 4 | 14.5 / 14.5 / 6.6 | 55.3 / 55.3 / 48.0 | 83.5 / 83.5 / 77.0 |
++| 5 | 17.1 / 17.1 / 11.8 | 61.8 / 61.2 / 55.9 | 86.8 / 86.8 / 81.6 |
++| 6 | 19.1 / 19.1 / 15.1 | 66.5 / 65.8 / 61.8 | 87.5 / 87.5 / 83.5 |
++| 7 | 21.1 / 21.1 / 12.5 | 68.4 / 67.8 / 62.5 | 87.5 / 87.5 / 83.5 |
++| 8 | 23.0 / 23.0 / 15.1 | 69.7 / 69.1 / 59.9 | 87.5 / 87.5 / 82.9 |
+ 
+-Actual staffing and field performance cannot be established through online research alone. Staff presence, night operation, first-aid training, willingness, legal permission, measured journey times and real alert response remain unverified until ethically collected field evidence exists.
++Exact and greedy placement tie in 62 of the 72 scenario, threshold and post-count cells; exact is higher in the other 10. The selected sets, and the same table for NH16-ref points only, are in `outputs/desk_baseline/segment_coverage_by_posts.csv`.
++
++Uncovered stretches longer than 2 km with all main sites active, car scenario, T = 10 (all 55 rows for every scenario and threshold are in `outputs/desk_baseline/segment_uncovered_stretches.csv`):
++
++| Direction | km along modelled stretch | Approx. length | Start | End |
++|---|---|---|---|---|
++| northbound | 0–14 | 15 km | 16.06539, 80.14010 | 16.15536, 80.20932 |
++| northbound | 38–40 | 3 km | 16.27885, 80.38818 | 16.28075, 80.40599 |
++| southbound | 41–43 | 3 km | 16.26818, 80.35741 | 16.25886, 80.34145 |
++| southbound | 72–75 | 4 km | 16.09532, 80.14673 | 16.06952, 80.13990 |
++
++The southern 12 to 15 km northbound, at the Chilakaluripet end, is uncovered in every scenario and threshold.
++
++### Tests
++
++`python -m pytest -q`: 7 passed (13 Dec 2026).
++
++- coverage percentages, exact, greedy and evenly spaced placement, inclusive threshold and uncovered-stretch rules on a tiny hand-made fixture (not real data);
++- a case where exact placement beats greedy;
++- `reproduce.py`, run with the network blocked, matches the saved run-5 tables exactly and writes the map;
++- the census importer refuses the example file.
++
++The map page also recomputes all 72 exact-optimal coverage figures in the browser; all 72 matched the tables when checked on 13 Dec 2026.
++
++### Failure cases and open problems
++
++- **No OSM facility list.** Both Overpass endpoints failed on both attempts on 13 Dec 2026 (one at capacity, one with a server error). `fetch-sites` and its NH16 centreline code have never run on live data, so there are no facility counts by type and no check of sites against an OSM centreline.
++- **Northern alignment unconfirmed.** About 10 km has no NH16 ref in OpenStreetMap and is accepted pending the field check. An earlier route to Vijayawada city centre left the highway through Mangalagiri town and was rejected.
++- **No crash-coverage result.** Three of six incidents have no pin, one is excluded, and the two routed pins are proxies. The crash-pin tables are a pipeline check only.
++- **Site pins.** S17 and S02 snapped to other roads and are sensitivity_only. S26, S05 and S25 snapped to unnamed roads. S25 is about 280 m from the modelled stretch; S29 and S30 are about 1.5 km beyond its northern end.
++- **Geocoding.** Nominatim returned nothing for six of the seven crash-location queries and nothing for "Kanaka Durga Varadhi, Vijayawada".
++- **Environment.** The macOS system Python 3.9 cannot reach the OSRM server (TLS).
++- **Map.** The page shows a message instead of the map when Leaflet cannot be loaded (no internet).
++
++### Field results
++
++- TODO(team): field census of 14 Dec: number of sites field-checked, moved or found closed, and the rebuilt coverage tables for that site list.
++- TODO(team): confirm or correct the Old NH16 Road alignment after the field check.
++- TODO(team): measured journey times, if collected, next to the assumed scenario times.
++- TODO(team): reviewed pins for D02, D03 and D04, and a better-supported pin for D06.
++- TODO(team): rerun `fetch-sites` when Overpass is available and report the facility counts.
++
++## 7. Demo and pitch links
++
++- Local demo: run `python reproduce.py`, then open `outputs/map.html`.
++- TODO(team): link to the hosted map or demo video.
++- TODO(team): link to the pitch deck.
++- TODO(team): link to the code repository.
++
++## 8. Team roles
++
++- TODO(team): names and roles.
++
++## CREDITS
++
++- Road data: © OpenStreetMap contributors, Open Database Licence (ODbL), <https://www.openstreetmap.org/copyright>.
++- Routing: OSRM (Open Source Routing Machine), public demo server, <https://project-osrm.org/>.
++- Geocoding: Nominatim, <https://nominatim.org/>.
++- Map library: Leaflet, <https://leafletjs.com/>.
++- Python libraries: pandas, NumPy, Requests, pytest.
++
++Candidate site pins come from the fuel companies' locator pages and one NHAI toll page:
++
++- S17 HPCL Sri Joolaganty Oil Corporation (Boppudi): <https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-sri-joolaganty-oil-corporation-petrol-pump-boppudi-guntur-398955/Map>
++- S26 HPCL Sri Sai Karthik Highway Energy (Jaggapuram): <https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-sri-sai-karthik-highway-energy-petrol-pump-jaggapuram-guntur-616844/Home>
++- S14 HPCL V Seetharamaiah & Sons (Nadimpalem): <https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-mshsd-v-seetharamaiah-sons-petrol-pump-nadimpalem-guntur-406762/Map>
++- S24 HPCL Yalamanchili Fuels (Chinakondrupadu): <https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-yalamanchili-fuels-petrol-pump-chinakondrupadu-guntur-425925/Home>
++- S23 HPCL Highway Fuel Filling Station (Yanamadala): <https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-highway-fuel-filling-station-petrol-pump-yanamadala-guntur-410557/Home>
++- S33 IndianOil Sree Sai Madhava Fuels (Ankireddypalem Y Junction): <https://locator.iocl.com/indianoil-sree-sai-madhava-fuels-petrol-pump-choutra-guntur-229886/Map>
++- S12 HPCL Hima Petrol & Diesel Station (Budampadu): <https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-hima-petrol-diesel-station-petrol-pump-budampadu-guntur-410080/Map>
++- S09 IndianOil M.R.S. Filling Station (Agathavarappadu): <https://locator.iocl.com/indianoil-m-r-s-filling-station-petrol-pump-pedakakani-guntur-229879/Home>
++- S08 HPCL Sarma Service Station (Pedakakani): <https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-sarma-service-station-petrol-pump-pedakakani-guntur-404470/Map>
++- S05 Kaza Toll Plaza: <https://tis.nhai.gov.in/TollInformation?TollPlazaID=228>
++- S01 IndianOil Kdlow Acco (Chinakakani): <https://locator.iocl.com/indianoil-kdlow-acco-petrol-pump-chinakakani-guntur-229872/Home>
++- S02 HPCL Kalyani Filling Station (Chinakakani): <https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-m-s-kalyani-filling-station-petrol-pump-chinakakani-guntur-404934/Contact-Us>
++- S25 HPCL Venkatakanakadurgavinay Filling Station (Mangalagiri): <https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-venkatakanakadurgavinay-filling-station-petrol-pump-mangalagiri-guntur-406324/Map>
++- S03 IndianOil Reliance Petroleums (Mangalagiri): <https://locator.iocl.com/indianoil-reliance-petroleums-petrol-pump-mangalagiri-guntur-230055/Contact-Us>
++- S29 HPCL Gopu Filling Station (Tadepalli): <https://petrolpump.hpretail.in/hindustan-petroleum-corporation-limited-gopu-filling-station-petrol-pump-tadepalli-guntur-390519/Home>
++- S30 IndianOil Lucky Enterprises (Tadepalli): <https://locator.iocl.com/indianoil-lucky-enterprises-petrol-pump-tadepalli-guntur-277241/Map>
++
++Crash reports (news sources):
++
++- D01, IANS via Mangalorean: <https://www.mangalorean.com/three-killed-in-road-accident-in-andhra-pradesh-2/>
++- D02, Hans India / UNI / PTI: <https://www.thehansindia.com/andhra-pradesh/tragic-accident-claims-lives-of-five-students-in-palnadu-district-1028662>
++- D03, NewsOnAir and other outlets: <https://newsonair.gov.in/seven-killed-five-injured-in-two-separate-road-accidents-in-andhra-pradesh>
++- D03, link recorded in `routing_point_overrides.csv`: <https://newsonair.gov.in/seven-killed-five-injured-in-road-accidents-in-andhra-pradesh>
++- D04, NewsMeter / Andhra Jyothy: <https://newsmeter.in/regional/andhra-pradesh/guntur-four-dead-after-two-lorries-catch-fire-after-collision-on-nh-near-boyapalem-770870>
++- D04, link recorded in `routing_point_overrides.csv`: <https://www.andhrajyothy.com/2026/andhra-pradesh/guntur/palnadu-lorry-accident-boyapalem-yadlapadu-two-trucks-catch-fire-drivers-trapped-vvnp-1537801.html>
++- D05, Sakshi Post / ETV Bharat / others: <https://m.sakshipost.com/news/andhrapradesh/traffic-dcp-s-daughter-dies-road-accident-481635>
++- D06, NewsOnAir / India TV / NTV / others: <https://newsonair.gov.in/andhra-pradesh-6-killed-10-injured-in-road-accident-on-chilakaluripet-national-highway-in-palnadu/>
++- D07 (sensitivity file), Sakshi Post / Telangana Today: <https://english.sakshi.com/news/crime/guntur-four-friends-killed-tragic-road-accident-near-prathipadu-159553>
++- D08 (sensitivity file), Sakshi Telugu: <https://www.sakshi.com/telugu-news/guntur/2954250>
++- D09 (sensitivity file), Sakshi Telugu: <https://www.sakshi.com/telugu-news/palnadu/2939134>
++- D10 (sensitivity file), Hans India: <https://www.thehansindia.com/andhra-pradesh/four-killed-after-a-container-lorry-rammed-into-a-car-in-guntur-631302>
++- D11 (sensitivity file), ANI via Business Standard: <https://www.business-standard.com/article/news-ani/andhra-pradesh-3-dead-4-injured-in-road-accident-119060700507_1.html>
++- D12 (sensitivity file), Hans India / Sakshi: <https://www.thehansindia.com/andhra-pradesh/a-woman-died-actor-sudhakar-injured-in-road-accident-in-mangalagiri-524659>

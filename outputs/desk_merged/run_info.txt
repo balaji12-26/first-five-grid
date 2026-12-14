@@ -1,0 +1,7 @@
+label: desk_merged
+sites file: candidate_sites_merged.csv
+matrix file: corridor_travel_time_matrix_osrm_merged.csv
+main sites (42): S28 S26 OSM_n11021322181 S14 S24 S23 OSM_n12001964908 OSM_n12001964907 OSM_n12211815776 OSM_n12001851673 OSM_n11696444323 S33 OSM_n11696419455 S12 OSM_n11696441486 S09 S08 OSM_n5036963298 OSM_n11687227893 OSM_n11687227896 OSM_n11687227899 S05 OSM_n13606201676 OSM_n13606191477 OSM_n13606177869 OSM_n13751962701 S01 OSM_n11687250229 OSM_n1725187814 OSM_n11585567662 OSM_w1327394748 OSM_n11687250235 OSM_n11613022194 OSM_n11586858992 S25 OSM_n11586875123 OSM_n5310040239 S03 OSM_n5036962989 OSM_n12672653889 S29 S30
+sites: sites are unverified desk candidates (locator listings, register rows and OSM pins; none visited)
+scenario times: assumptions, not measurements
+stretch: modelled stretch from an OSRM route; not official chainage

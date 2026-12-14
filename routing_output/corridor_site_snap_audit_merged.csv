@@ -1,0 +1,61 @@
+site_id,site_name,model_use,input_latitude,input_longitude,snapped_latitude,snapped_longitude,snap_distance_m,snapped_road_name,snap_flag
+S17,HPCL Sri Joolaganty Oil Corporation (Boppudi),sensitivity_only,16.066413,80.151124,16.06629,80.151405,33.00290494,Chilakaluripeta Main Road,
+F001,Jio-bp Chinna Pasumarru (NH 16 near Milestone 360/600),sensitivity_only,16.07206308,80.1547995,16.072064,80.154802,0.3395227079,,no road name returned
+S28,HPCL Fuel Xpress (Thimmapuram),main,16.150821,80.191031,16.151176,80.190917,41.13266932,,no road name returned
+S27,HPCL Galaxy Filling (Timmapuram Cross Road),sensitivity_only,16.14949716,80.20294234,16.14936,80.202823,19.79568954,Dintenapadu - Satuluru Road,
+S26,HPCL Sri Sai Karthik Highway Energy (Jaggapuram),main,16.163841,80.218571,16.164016,80.218369,29.01161006,,no road name returned
+OSM_n11021322181,unnamed fuel (node/11021322181),main,16.1803862,80.2426506,16.180613,80.242509,29.35324444,Service Road,
+S14,HPCL V Seetharamaiah & Sons (Nadimpalem),main,16.19245353,80.26603794,16.192425,80.266052,3.541213145,Service Road,
+S24,HPCL Yalamanchili Fuels (Chinakondrupadu),main,16.23292725,80.31665653,16.232763,80.316836,26.3744413,Service Road,
+S23,HPCL Highway Fuel Filling Station (Yanamadala),main,16.24268896,80.32661921,16.242713,80.326581,4.853796501,Service Road,
+OSM_n12001964908,Zamindar Dhaba,main,16.2801968,80.3948009,16.280566,80.394678,42.89836628,Service Road,
+OSM_n12001964907,HP,main,16.282792,80.4015072,16.282588,80.401431,23.99204169,Service Road,
+S35,HPCL Sri Sri Sri Venkateswara Oil Co (Nallapadu Road Ankireddypalem),sensitivity_only,16.29524594,80.40591092,16.295264,80.405793,12.76895961,,no road name returned
+OSM_w1545312590,Nayara,sensitivity_only,16.2844896,80.4069266,16.284601,80.406887,13.00624149,,no road name returned
+S34,IndianOil Aaradhya Fuels (Sy 65/A Etukuru),sensitivity_only,16.256533,80.420309,16.256699,80.420031,34.93426389,Guntur - Parchuru Road,
+OSM_n12211815776,Arunachalam Bharat Petroleums PETROL BUNK,main,16.2696581,80.4304363,16.269914,80.430198,38.07489339,Guntur - Parchuru Road,
+OSM_n12001851673,Lakshmi Madhavi Hotel,main,16.2712665,80.4326355,16.27139,80.432641,13.7324341,Service Road,
+OSM_n12001851674,Indian Oil,sensitivity_only,16.275204,80.4361395,16.275377,80.436233,21.62080409,,no road name returned
+S13,IndianOil Nallacheruvu,sensitivity_only,16.2774255,80.4374872,16.277576,80.437579,19.38865221,,no road name returned
+OSM_n11696444323,Bharat Petroleum,main,16.2705419,80.438161,16.270305,80.438082,27.55260924,Service Road,
+S33,IndianOil Sree Sai Madhava Fuels (Ankireddypalem Y Junction),main,16.269778,80.466302,16.269514,80.466355,29.7588264,Service Road,
+OSM_n11696419455,Indian Oil,main,16.2707706,80.4682167,16.270909,80.468574,41.10096255,Guntur - Chirala Road,
+S12,HPCL Hima Petrol & Diesel Station (Budampadu),main,16.27039153,80.46958301,16.270501,80.469503,14.78556834,Service Road,
+OSM_n11696441486,Indian Oil,main,16.3155725,80.4827266,16.31555,80.482969,25.97438401,,no road name returned
+S09,IndianOil M.R.S. Filling Station (Agathavarappadu),main,16.317488,80.484055,16.317503,80.483852,21.75592744,Service Road,
+S08,HPCL Sarma Service Station (Pedakakani),main,16.3353601,80.4885201,16.335435,80.488315,23.42577996,Service Road,
+OSM_n5036963298,Bharat Petroleum,main,16.3624663,80.5009718,16.362321,80.500954,16.16089063,,no road name returned
+OSM_n11687227893,NR Dhaba Restaurant,main,16.3745417,80.5142516,16.374349,80.514348,23.69267461,,no road name returned
+OSM_n11687227896,Amalobhavi,main,16.3775318,80.5217766,16.377583,80.521817,7.079086773,,no road name returned
+OSM_n11687227899,Celebrations Restaurant,main,16.3802425,80.5258875,16.380109,80.526,19.12139544,,no road name returned
+S21,IndianOil outlet 230245 (Namburu Road),sensitivity_only,16.37166,80.53555,16.371694,80.535455,10.82407221,,no road name returned
+S05,Kaza Toll Plaza,main,16.38535,80.53322,16.385319,80.533254,4.996222403,,no road name returned
+OSM_n13606201676,Babai Hotel,main,16.3883897,80.5360615,16.388274,80.536185,18.36994629,,no road name returned
+OSM_n13606191477,Hello Idly,main,16.3886329,80.5362318,16.388479,80.536395,24.36529835,,no road name returned
+OSM_n13606177869,Bismillah Biryani,main,16.3887414,80.536427,16.388627,80.536548,18.06244836,,no road name returned
+OSM_n13751962701,unnamed restaurant (node/13751962701),main,16.398509,80.548584,16.398639,80.548694,18.57580019,,no road name returned
+S01,IndianOil Kdlow Acco (Chinakakani),main,16.405855,80.553437,16.405599,80.553922,59.04125225,Service Road,
+OSM_n11687250229,Hotel Surya,main,16.411488,80.5591145,16.41168,80.558988,25.20788903,Service Road,
+OSM_n1725187814,New Misra Dhaba Hotel,main,16.412709,80.5591548,16.412547,80.559263,21.31778322,Service Road,
+S02,HPCL Kalyani Filling Station (Chinakakani),sensitivity_only,16.41431907,80.56009607,16.414456,80.559859,29.50577588,Mangalagiri Main Road,
+OSM_n11585567662,Sir royal Dawat,main,16.4153028,80.5599872,16.415131,80.559912,20.65094683,,no road name returned
+OSM_w1327394748,unnamed restaurant (way/1327394748),main,16.4154184,80.5599438,16.415163,80.559833,30.60828651,,no road name returned
+OSM_w1327394702,unnamed restaurant (way/1327394702),sensitivity_only,16.4182615,80.5615944,16.418379,80.561247,39.29460095,,no road name returned
+OSM_w1327394700,unnamed restaurant (way/1327394700),sensitivity_only,16.418896,80.5618034,16.419006,80.561479,36.68349363,,no road name returned
+OSM_n11585567660,Alfa Arabian Restaurant,sensitivity_only,16.4187422,80.5619835,16.418639,80.562295,35.21872408,Mangalagiri Main Road,
+OSM_n11687250235,Baba Ram Dev Dhaba,main,16.4240617,80.5757789,16.424183,80.575625,21.20931847,Service Road,
+OSM_n11613022194,Bharat Petroleum,main,16.4243771,80.5762588,16.424695,80.576349,36.48008801,,no road name returned
+OSM_n11586858992,Saregama Restaurent And Lodge,main,16.4267301,80.5763103,16.426798,80.576137,19.9508807,,no road name returned
+F014,IndianOil Mangalagiri Bypass (Lock T1-315/6 D No 117),sensitivity_only,16.4267,80.5766,16.426793,80.576672,12.84734094,,no road name returned
+S25,HPCL Venkatakanakadurgavinay Filling Station (Mangalagiri),main,16.42825402,80.57528771,16.428283,80.575162,13.83482125,,no road name returned
+OSM_n11586875123,Hotel Bhageeradha,main,16.4275437,80.5764021,16.427528,80.576594,20.58289784,,no road name returned
+OSM_n5310040239,Chinmai restaurent,main,16.4263866,80.5779355,16.426242,80.577815,20.53642694,,no road name returned
+S22,IndianOil Paanakaala Lakshmi Narasimha (Pedavadlapudi),sensitivity_only,16.417959,80.591932,16.417632,80.591731,42.07559399,Tenali - Mangalagiri Road,
+S03,IndianOil Reliance Petroleums (Mangalagiri),main,16.432488,80.582667,16.432492,80.582661,0.7788490589,Service Road,
+OSM_n5036962989,HP,main,16.4464576,80.594743,16.446424,80.594774,5.011907406,,no road name returned
+S32,HPCL HP Service Centre COCO (Mangalagiri Road Tadepalle),sensitivity_only,16.47177338,80.59657171,16.47198,80.596399,29.42759865,Mangalagiri - Prakasam Barrage Main Road,
+OSM_n5648587423,Sri Durga Bhavani Tiffin Centre,sensitivity_only,16.4630008,80.616919,16.46298,80.617025,11.55456877,,no road name returned
+OSM_n12672653889,Mishra family dhaba,main,16.4656399,80.6140632,16.465706,80.613811,27.88166168,,no road name returned
+S29,HPCL Gopu Filling Station (Tadepalli),sensitivity_only,16.48002985,80.61729658,16.480012,80.617368,7.83854989,Vijayawada - Mangalagiri Road -  Old NH16 Road,
+S30,IndianOil Lucky Enterprises (Tadepalli),sensitivity_only,16.48016,80.61812,16.480213,80.617916,22.5584915,Service Road,
+S31,HPCL Radhakrishna Service Station (near Undavalli Centre),sensitivity_only,16.490316,80.601402,16.490387,80.601192,23.76007046,Mangalagiri - Prakasam Barrage Main Road,

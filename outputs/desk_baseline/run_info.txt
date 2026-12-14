@@ -1,0 +1,7 @@
+label: desk_baseline
+sites file: candidate_sites.csv
+matrix file: corridor_travel_time_matrix_osrm.csv
+main sites (14): S26 S14 S24 S23 S33 S12 S09 S08 S05 S01 S25 S03 S29 S30
+sites: sites are unverified mapped candidates
+scenario times: assumptions, not measurements
+stretch: modelled stretch from an OSRM route; not official chainage

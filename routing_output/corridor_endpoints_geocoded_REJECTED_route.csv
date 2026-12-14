@@ -1,0 +1,4 @@
+role,query,rank,display_name,latitude,longitude,category,type,osm_type,osm_id,bridge_or_road_feature,used_as_route_end,use
+south end,"Ongole, Andhra Pradesh",1,"Ongole, Ongole Mandal, Prakasam District, Andhra Pradesh, 523002, India",15.5058714,80.0499454,place,city,node,3999505428.0,False,True,route endpoint only (feature returned by Nominatim); not a crash or site coordinate
+north end (primary),"Kanaka Durga Varadhi, Vijayawada",,NO RESULT,,,,,,,,False,
+north end (fallback; route passes through the S30 pin),"Benz Circle, Vijayawada",1,"Benz Circle, MG Road, Vijayawada Urban, Krishna Lanka, Vijayawada, Vijayawada Urban Mandal, NTR District, Andhra Pradesh, 520001, India",16.4984418,80.6526978,highway,bus_stop,node,12607610878.0,True,True,route endpoint only (feature returned by Nominatim); not a crash or site coordinate

@@ -1,0 +1,560 @@
+--- a/segment_coverage.py
++++ b/segment_coverage.py
+@@ -27,6 +27,7 @@
+ from __future__ import annotations
+ import argparse
+ import itertools
++import math
+ import re
+ from pathlib import Path
+ 
+@@ -41,7 +42,9 @@
+ SUBSETS = ["all sample points", "NH16-ref sample points only"]
+ SITE_NOTE = "sites are unverified mapped candidates"
+ STRETCH_NOTE = "modelled stretch from an OSRM route; not official chainage"
++DESK_NOTE = "sites are unverified desk candidates (locator listings, register rows and OSM pins; none visited)"
+ DEFAULT_LABEL = "desk_baseline"
++ENUMERATION_LIMIT = 20000  # combinations; above this the exact optimum is found by branch and bound instead
+ OUTPUT_FILES = ("segment_coverage_all_sites.csv", "segment_coverage_by_posts.csv", "segment_uncovered_stretches.csv")
+ 
+ 
+@@ -59,8 +62,38 @@
+         elif n == best_n:
+             ties += 1
+     return best, best_n, ties
++
++
++def exact_best_branch_and_bound(cov: np.ndarray, p: int) -> tuple[tuple[int, ...], int]:
++    """Exact best coverage with p sites for site lists too long to enumerate. Same optimum VALUE as exact_best.
++
++    Depth-first search over sites ordered by marginal gain, cut off whenever the points already covered plus the
++    k largest remaining gains cannot beat the best set found so far. Sites that cover nothing new are skipped.
++    The number of tied combinations is not counted. The returned set is padded to p sites if fewer suffice.
++    """
++    n, npts = cov.shape
++    masks = [int("".join("1" if x else "0" for x in row), 2) for row in cov]
++    start, covered0 = greedy(cov, p)
++    best = {"n": covered0, "set": tuple(start)}
++
++    def search(cands: list[int], chosen: tuple[int, ...], covered: int, count: int, left: int) -> None:
++        if count > best["n"]:
++            best["n"], best["set"] = count, chosen
++        if left == 0:
++            return
++        gains = sorted(((masks[i] & ~covered).bit_count(), i) for i in cands)
++        gains = [(g, i) for g, i in reversed(gains) if g > 0]
++        for j, (g, i) in enumerate(gains):
++            if count + sum(x for x, _ in gains[j:j + left]) <= best["n"]:
++                return  # even the best remaining gains cannot improve on the current best
++            search([k for _, k in gains[j + 1:]], chosen + (i,), covered | masks[i], count + g, left - 1)
+ 
++    search(list(range(n)), (), 0, 0, p)
++    chosen = list(best["set"])
++    chosen += [i for i in range(n) if i not in chosen][:max(0, p - len(chosen))]
++    return tuple(sorted(chosen)), best["n"]
+ 
++
+ def greedy(cov: np.ndarray, p: int) -> tuple[list[int], int]:
+     chosen: list[int] = []
+     covered = np.zeros(cov.shape[1], dtype=bool)
+@@ -128,7 +161,7 @@
+         raise ValueError(f"Sites whose coordinates differ from those the matrix was built with: {moved}. "
+                          "Fetch a new OSRM table for this site list first (network step); coverage was not computed.")
+     pos_km = cur.loc[site_ids, "pos_km"].to_numpy(float)
+-    note = SITE_NOTE
++    note = DESK_NOTE if "provenance" in sites.columns else SITE_NOTE
+     if "field_checked" in sites.columns:
+         n_fc = int(cur.loc[site_ids, "field_checked"].astype(str).str.lower().eq("yes").sum())
+         note = f"{n_fc} of {len(site_ids)} sites marked field-checked in the census; the rest are unverified mapped candidates"
+@@ -165,7 +198,10 @@
+                 cov = cov_all[:, keep]
+                 ceiling = pct(cov.any(axis=0))
+                 for p in range(1, min(max_posts, len(site_ids)) + 1):
+-                    ex, ex_n, ties = exact_best(cov, p)
++                    if math.comb(len(site_ids), p) <= ENUMERATION_LIMIT:
++                        ex, ex_n, ties = exact_best(cov, p)
++                    else:  # too many combinations to list; ties are not counted
++                        (ex, ex_n), ties = exact_best_branch_and_bound(cov, p), None
+                     gr, gr_n = greedy(cov, p)
+                     ev = evenly_spaced(pos_km, p) if have_pos else []
+                     ev_n = int(cov[ev].any(axis=0).sum()) if have_pos else None
+--- a/corridor_osrm.py
++++ b/corridor_osrm.py
+@@ -354,59 +354,84 @@
+     print("\n".join(report))
+ 
+ 
+-def matrix(data_dir: Path, out: Path, osrm_base: str, sites_path: Path | None = None, matrix_out: Path | None = None) -> None:
+-    """OSRM tables from every main site to every sample point. A new site list (--sites) needs this network step
+-    before segment_coverage.py can be run for it; write it to its own file with --matrix-out."""
++def matrix(data_dir: Path, out: Path, osrm_base: str, sites_path: Path | None = None, matrix_out: Path | None = None,
++           all_sites: bool = False) -> None:
++    """OSRM tables from candidate sites to every sample point. A new site list (--sites) needs this network step
++    before segment_coverage.py can be run for it; write it to its own file with --matrix-out.
++
++    By default only model_use = main sites are routed. --all-sites also routes sensitivity_only sites, so their
++    snapped road and travel times can be inspected; coverage still uses main sites only.
++    Every request stays under 100 coordinates: sites are sent in groups when there are too many for one request.
++    """
+     sites = pd.read_csv(sites_path or data_dir / "candidate_sites.csv")
+-    sites = sites[sites.model_use.eq("main")].dropna(subset=["latitude", "longitude"]).copy()
++    sites = sites.dropna(subset=["latitude", "longitude"]).copy()
++    if not all_sites:
++        sites = sites[sites.model_use.eq("main")].copy()
+     pts = pd.read_csv(out / "corridor_sample_points.csv")
+     ns = len(sites)
+-    chunk = MAX_COORDS_PER_REQUEST - ns
+-    if chunk < 1:
+-        raise ValueError("Too many sites for one table request")
+-    site_coords = [f"{float(r.longitude):.6f},{float(r.latitude):.6f}" for r in sites.itertuples()]
++    per_dir = int(pts.groupby("direction").size().max())
++    room = MAX_COORDS_PER_REQUEST - per_dir          # sites that fit beside one whole direction of sample points
++    group = ns if ns <= max(room, 1) or room < 10 and ns <= MAX_COORDS_PER_REQUEST - 1 else (room if room >= 10 else 49)
++    group = max(1, min(group, MAX_COORDS_PER_REQUEST - 1))
++    site_groups = [sites.iloc[i:i + group] for i in range(0, ns, group)]
+     s = R.session()
+-    rows, snaps, n_req = [], [], 0
+-    for direction, grp in pts.groupby("direction", sort=False):
+-        for start in range(0, len(grp), chunk):
+-            part = grp.iloc[start:start + chunk]
+-            coords = site_coords + [f"{float(r.longitude):.6f},{float(r.latitude):.6f}" for r in part.itertuples()]
+-            assert len(coords) < 100
+-            if n_req:
+-                time.sleep(PAUSE_S)
+-            # Query string built by hand so the semicolons are sent as-is.
+-            url = (f"{osrm_base.rstrip('/')}/table/v1/driving/{';'.join(coords)}"
+-                   f"?sources={';'.join(str(i) for i in range(ns))}"
+-                   f"&destinations={';'.join(str(i) for i in range(ns, len(coords)))}&annotations=duration,distance")
+-            payload = get_json(s, url, out, "osrm", f"corridor_table_{direction}_{start:03d}")
+-            n_req += 1
+-            if payload.get("code") != "Ok":
+-                raise RuntimeError(f"OSRM table {direction} {start}: code {payload.get('code')} {payload.get('message', '')}")
+-            print(f"OSRM table {direction} points {start}-{start + len(part) - 1}: {len(coords)} coordinates, code Ok")
+-            dur, dist, dwp = payload["durations"], payload["distances"], payload["destinations"]
+-            for j, p in enumerate(part.itertuples()):
+-                wp = dwp[j]
+-                sd = wp.get("distance")
+-                snaps.append({"direction": direction, "sequence": p.sequence, "distance_along_modelled_stretch_km": p.distance_along_modelled_stretch_km,
+-                              "on_NH16_ref_step": getattr(p, "on_NH16_ref_step", ""),
+-                              "latitude": p.latitude, "longitude": p.longitude, "snapped_latitude": wp["location"][1], "snapped_longitude": wp["location"][0],
+-                              "snap_distance_m": sd, "snapped_road_name": wp.get("name", ""),
+-              "alignment_status": getattr(p, "alignment_status", ""),
+-                              "snap_flag": f"CHECK: snapped more than {SAMPLE_SNAP_FLAG_M:g} m" if sd is None or float(sd) > SAMPLE_SNAP_FLAG_M else ""})
+-                for i, sr in enumerate(sites.itertuples()):
+-                    sec, m = dur[i][j], dist[i][j]
+-                    rows.append({"site_id": str(sr.site_id), "site_name": sr.name,
+-                                 "site_status": "field-checked (census)" if str(getattr(sr, "field_checked", "")).lower() == "yes" else SITE_STATUS,
+-                                 "site_latitude": float(sr.latitude), "site_longitude": float(sr.longitude), "direction": direction,
+-                                 "sequence": p.sequence, "distance_along_modelled_stretch_km": p.distance_along_modelled_stretch_km,
+-                                 "sample_latitude": p.latitude, "sample_longitude": p.longitude,
+-                                 "on_NH16_ref_step": getattr(p, "on_NH16_ref_step", ""),
+-                                 "road_distance_km": None if m is None else round(float(m) / 1000, 3),
+-                                 "road_travel_time_min": None if sec is None else round(float(sec) / 60, 3),
+-                                 R.COL_CAR: None if sec is None else round(float(sec) / 60 + R.CAR_DEPARTURE_DELAY_MIN, 3),
+-                                 R.COL_TWO_WHEELER: None if m is None else round(float(m) / 1000 / R.TWO_WHEELER_SPEED_KMH * 60 + R.TWO_WHEELER_DEPARTURE_DELAY_MIN, 3),
+-                                 R.COL_TWO_WHEELER_FAST: None if m is None else round(float(m) / 1000 / R.TWO_WHEELER_FAST_SPEED_KMH * 60 + R.TWO_WHEELER_FAST_DELAY_MIN, 3),
+-                                 "pair_routable": sec is not None and m is not None})
++    rows, snaps, site_snaps, n_req = [], [], [], 0
++    for gi, sg in enumerate(site_groups):
++        site_coords = [f"{float(r.longitude):.6f},{float(r.latitude):.6f}" for r in sg.itertuples()]
++        chunk = MAX_COORDS_PER_REQUEST - len(sg)
++        first_of_group = True
++        for direction, grp in pts.groupby("direction", sort=False):
++            for start in range(0, len(grp), chunk):
++                part = grp.iloc[start:start + chunk]
++                coords = site_coords + [f"{float(r.longitude):.6f},{float(r.latitude):.6f}" for r in part.itertuples()]
++                assert len(coords) < 100
++                if n_req:
++                    time.sleep(PAUSE_S)
++                # Query string built by hand so the semicolons are sent as-is.
++                url = (f"{osrm_base.rstrip('/')}/table/v1/driving/{';'.join(coords)}"
++                       f"?sources={';'.join(str(i) for i in range(len(sg)))}"
++                       f"&destinations={';'.join(str(i) for i in range(len(sg), len(coords)))}&annotations=duration,distance")
++                label = f"corridor_table_{direction}_{start:03d}" if len(site_groups) == 1 else f"corridor_table_sites{gi + 1}of{len(site_groups)}_{direction}_{start:03d}"
++                payload = get_json(s, url, out, "osrm", label)
++                n_req += 1
++                if payload.get("code") != "Ok":
++                    raise RuntimeError(f"OSRM table {direction} {start}: code {payload.get('code')} {payload.get('message', '')}")
++                print(f"OSRM table sites {gi + 1}/{len(site_groups)} {direction} points {start}-{start + len(part) - 1}: {len(coords)} coordinates, code Ok")
++                dur, dist, dwp = payload["durations"], payload["distances"], payload["destinations"]
++                if first_of_group:
++                    first_of_group = False
++                    for i, sr in enumerate(sg.itertuples()):
++                        wp = payload["sources"][i]
++                        sd, name = wp.get("distance"), wp.get("name", "")
++                        flags = ([f"CHECK: snapped more than 150 m ({float(sd):.0f} m)"] if sd is None or float(sd) > 150 else []) + ([] if name else ["no road name returned"])
++                        site_snaps.append({"site_id": str(sr.site_id), "site_name": sr.name, "model_use": sr.model_use,
++                                           "input_latitude": float(sr.latitude), "input_longitude": float(sr.longitude),
++                                           "snapped_latitude": wp["location"][1], "snapped_longitude": wp["location"][0],
++                                           "snap_distance_m": sd, "snapped_road_name": name, "snap_flag": "; ".join(flags)})
++                for j, p in enumerate(part.itertuples()):
++                    if gi == 0:
++                        wp = dwp[j]
++                        sd = wp.get("distance")
++                        snaps.append({"direction": direction, "sequence": p.sequence, "distance_along_modelled_stretch_km": p.distance_along_modelled_stretch_km,
++                                      "on_NH16_ref_step": getattr(p, "on_NH16_ref_step", ""),
++                                      "latitude": p.latitude, "longitude": p.longitude, "snapped_latitude": wp["location"][1], "snapped_longitude": wp["location"][0],
++                                      "snap_distance_m": sd, "snapped_road_name": wp.get("name", ""),
++                                      "alignment_status": getattr(p, "alignment_status", ""),
++                                      "snap_flag": f"CHECK: snapped more than {SAMPLE_SNAP_FLAG_M:g} m" if sd is None or float(sd) > SAMPLE_SNAP_FLAG_M else ""})
++                    for i, sr in enumerate(sg.itertuples()):
++                        sec, m = dur[i][j], dist[i][j]
++                        rows.append({"site_id": str(sr.site_id), "site_name": sr.name,
++                                     "site_status": "field-checked (census)" if str(getattr(sr, "field_checked", "")).lower() == "yes" else SITE_STATUS,
++                                     "site_latitude": float(sr.latitude), "site_longitude": float(sr.longitude), "direction": direction,
++                                     "sequence": p.sequence, "distance_along_modelled_stretch_km": p.distance_along_modelled_stretch_km,
++                                     "sample_latitude": p.latitude, "sample_longitude": p.longitude,
++                                     "on_NH16_ref_step": getattr(p, "on_NH16_ref_step", ""),
++                                     "road_distance_km": None if m is None else round(float(m) / 1000, 3),
++                                     "road_travel_time_min": None if sec is None else round(float(sec) / 60, 3),
++                                     R.COL_CAR: None if sec is None else round(float(sec) / 60 + R.CAR_DEPARTURE_DELAY_MIN, 3),
++                                     R.COL_TWO_WHEELER: None if m is None else round(float(m) / 1000 / R.TWO_WHEELER_SPEED_KMH * 60 + R.TWO_WHEELER_DEPARTURE_DELAY_MIN, 3),
++                                     R.COL_TWO_WHEELER_FAST: None if m is None else round(float(m) / 1000 / R.TWO_WHEELER_FAST_SPEED_KMH * 60 + R.TWO_WHEELER_FAST_DELAY_MIN, 3),
++                                     "pair_routable": sec is not None and m is not None})
+     mat = pd.DataFrame(rows)
+     mat["scenario_columns_note"] = R.SCENARIO_NOTE
+     mat["stretch_note"] = LABEL
+@@ -414,12 +439,15 @@
+     mat.to_csv(target, index=False)
+     sn = pd.DataFrame(snaps)
+     sn.to_csv(target.with_name(target.stem.replace("travel_time_matrix_osrm", "sample_snap_audit") + ".csv") if matrix_out else out / "corridor_sample_snap_audit.csv", index=False)
++    ss = pd.DataFrame(site_snaps)
++    ss.to_csv(target.with_name(target.stem.replace("travel_time_matrix_osrm", "site_snap_audit") + ".csv") if matrix_out else out / "corridor_site_snap_audit.csv", index=False)
+     print(f"Wrote {target}")
+     flagged = sn[sn.snap_flag.ne("")]
+     print(f"Requests: {n_req}; sites: {ns} ({SITE_STATUS}); sample points: {len(pts)}; pairs: {len(mat)}; routable: {int(mat.pair_routable.sum())}")
+     print(f"Sample points snapped more than {SAMPLE_SNAP_FLAG_M:g} m: {len(flagged)}; largest snap {pd.to_numeric(sn.snap_distance_m).max():.1f} m")
+     if len(flagged):
+         print(flagged[["direction", "sequence", "latitude", "longitude", "snap_distance_m", "snapped_road_name"]].to_string(index=False))
++    print(f"Sites snapped more than 150 m: {int(ss.snap_flag.str.contains('150 m').sum())}; sites with no road name: {int(ss.snap_flag.str.contains('no road name').sum())}")
+ 
+ 
+ def main() -> None:
+@@ -431,13 +459,14 @@
+     ap.add_argument("--osrm-base", default=R.DEFAULT_OSRM)
+     ap.add_argument("--sites", default=None, help="matrix only: site list CSV (default candidate_sites.csv)")
+     ap.add_argument("--matrix-out", default=None, help="matrix only: where to write the matrix for a non-default site list")
++    ap.add_argument("--all-sites", action="store_true", help="matrix only: also route sensitivity_only sites (coverage still uses main sites)")
+     args = ap.parse_args()
+     try:
+         if args.command == "build":
+             build(Path(args.data_dir).resolve(), Path(args.out_dir).resolve(), args.osrm_base)
+         else:
+             matrix(Path(args.data_dir).resolve(), Path(args.out_dir).resolve(), args.osrm_base,
+-                   Path(args.sites).resolve() if args.sites else None, Path(args.matrix_out).resolve() if args.matrix_out else None)
++                   Path(args.sites).resolve() if args.sites else None, Path(args.matrix_out).resolve() if args.matrix_out else None, args.all_sites)
+     except RouteLeavesNH16 as exc:
+         raise SystemExit(f"STOPPED: {exc}")
+ 
+--- a/build_map.py
++++ b/build_map.py
+@@ -96,17 +96,19 @@
+         sub = by_posts[(by_posts.scenario == label_s) & (by_posts.sample_subset == SC.SUBSETS[0])]
+         best[sc["key"]] = {str(int(T)): {str(int(r.posts_p)): {"sites": r.exact_sites.split("|"), "pct": float(r.exact_best_pct),
+                                                                 "greedy_pct": float(r.greedy_pct), "even_pct": clean(r.evenly_spaced_pct),
+-                                                                "tied": int(r.exact_combinations_tied_for_best), "comparison": r.comparison}
++                                                                "tied": clean(r.exact_combinations_tied_for_best), "comparison": r.comparison}
+                                              for r in g.itertuples()} for T, g in sub.groupby("T_min")}
+ 
+     sites = pd.read_csv(sites_path)
+     site_rows = []
+     for r in sites.dropna(subset=["latitude", "longitude"]).itertuples():
+         field = str(getattr(r, "field_checked", "")).lower() == "yes"
+-        site_rows.append({"id": str(r.site_id), "name": clean(r.name), "lat": float(r.latitude), "lon": float(r.longitude),
++        desk = "provenance" in sites.columns
++        site_rows.append({"provenance": clean(getattr(r, "provenance", "")), "use_reason": clean(getattr(r, "model_use_reason", "")),
++                          "id": str(r.site_id), "name": clean(r.name), "lat": float(r.latitude), "lon": float(r.longitude),
+                           "use": clean(r.model_use), "type": clean(getattr(r, "facility_type", "")), "field": field,
+                           "in_matrix": str(r.site_id) in site_ids,
+-                          "status": "field-checked (census)" if field else "unverified mapped candidate",
++                          "status": "field-checked (census)" if field else ("unverified desk candidate" if desk else "unverified mapped candidate"),
+                           "note": clean(getattr(r, "notes", ""))})
+ 
+     crashes, pending_crashes = [], []
+@@ -185,6 +187,7 @@
+     <div class="sub" id="subtitle"></div>
+     <div class="tabs"><button id="tab-coverage" class="on">Coverage</button><button id="tab-dispatch">Dispatch SIMULATION</button></div>
+ 
++    <div id="siteset-row"><label for="siteset">Site set</label><select id="siteset"></select></div>
+     <label for="scen">Scenario (assumption)</label><select id="scen"></select>
+     <label for="thr">Threshold</label><select id="thr"></select>
+ 
+@@ -233,20 +236,28 @@
+ "use strict";
+ const D = JSON.parse(document.getElementById("data").textContent);
+ const DIRS = Object.keys(D.dirs);
+-const state = { scen: D.scenarios[0].key, T: 10, posts: "all", mode: "coverage" };
++const state = { set: 0, scen: D.scenarios[0].key, T: 10, posts: "all", mode: "coverage" };
++const SET = () => D.sets[state.set];
+ const $ = id => document.getElementById(id);
+ const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+ const scenLabel = () => D.scenarios.find(s => s.key === state.scen).label;
+ const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+ 
+ $("caveat").textContent = D.caveat;
+-$("subtitle").textContent = "NH-16 modelled stretch, Chilakaluripet to Vijayawada · " + D.label + " · built " + D.generated;
+-$("foot").textContent = "Sites: " + D.sites_file + " (" + D.site_note + "). Matrix: " + D.matrix_file + ". Road data © OpenStreetMap contributors (ODbL); routing by OSRM.";
++D.sets.forEach((x, i) => $("siteset").add(new Option(x.label + " (" + x.matrix_sites.length + " main sites)", i)));
++if (D.sets.length < 2) $("siteset-row").style.display = "none";
++function refreshSetUI() {
++  $("subtitle").textContent = "NH-16 modelled stretch, Chilakaluripet to Vijayawada · " + SET().label + " · built " + D.generated;
++  $("foot").textContent = "Sites: " + SET().sites_file + " (" + SET().site_note + "). Matrix: " + SET().matrix_file + ". Road data © OpenStreetMap contributors (ODbL); routing by OSRM.";
++  const sel = $("posts"); sel.innerHTML = "";
++  sel.add(new Option("All " + SET().matrix_sites.length + " main sites", "all"));
++  for (let p = 1; p <= 8; p++) if (SET().best[state.scen][String(state.T)][String(p)]) sel.add(new Option(p + (p === 1 ? " post" : " posts") + " (exact-optimal set)", p));
++  state.posts = "all"; sel.value = "all";
++}
+ D.scenarios.forEach(s => $("scen").add(new Option(s.label, s.key)));
+ D.thresholds.forEach(t => $("thr").add(new Option(t + " minutes", t)));
+ $("thr").value = state.T;
+-$("posts").add(new Option("All " + D.matrix_sites.length + " main sites", "all"));
+-for (let p = 1; p <= 8; p++) if (D.best[state.scen][String(state.T)][String(p)]) $("posts").add(new Option(p + (p === 1 ? " post" : " posts") + " (exact-optimal set)", p));
++refreshSetUI();
+ 
+ const map = L.map("map", { preferCanvas: false });
+ // Background tiles are the only thing fetched from the network. If they cannot load, everything else is still drawn
+@@ -309,14 +320,14 @@
+ map.fitBounds(L.latLngBounds(allLatLng).pad(0.05));
+ 
+ // ---------- coverage ----------
+-const siteIdx = id => D.matrix_sites.indexOf(id);
++const siteIdx = id => SET().matrix_sites.indexOf(id);
+ function activeSites() {
+-  if (state.posts === "all") return D.matrix_sites.slice();
+-  return D.best[state.scen][String(state.T)][String(state.posts)].sites.slice();
++  if (state.posts === "all") return SET().matrix_sites.slice();
++  return SET().best[state.scen][String(state.T)][String(state.posts)].sites.slice();
+ }
+ function minTime(d, i, ids) {
+   let best = Infinity, who = null;
+-  ids.forEach(id => { const t = D.times[state.scen][d][siteIdx(id)][i]; if (t !== "" && t < best) { best = t; who = id; } });
++  ids.forEach(id => { const t = SET().times[state.scen][d][siteIdx(id)][i]; if (t !== "" && t < best) { best = t; who = id; } });
+   return { t: best, site: who };
+ }
+ function coverage(ids) {
+@@ -347,12 +358,12 @@
+ }
+ function renderSites(ids) {
+   siteGroup.clearLayers();
+-  D.sites.forEach(s => {
++  SET().sites.forEach(s => {
+     const on = ids.indexOf(s.id) >= 0;
+     const role = s.use !== "main" ? "sensitivity_only: not used in coverage" : (!s.in_matrix ? "main, but not in the saved matrix (needs a new OSRM table)" : (on ? "main: in use for this view" : "main: not in the selected set"));
+     L.marker([s.lat, s.lon], { icon: siteIcon(s, on), zIndexOffset: on ? 500 : 0 })
+       .bindTooltip(s.id + (on ? "" : " (not in use)"), { direction: "top", offset: [0, -8] })
+-      .bindPopup("<b>" + esc(s.id) + " · " + esc(s.name) + "</b><br>Status: " + esc(s.status) + "<br>" + esc(role) + (s.type ? "<br>Type: " + esc(s.type) : "") + (s.note ? "<br>Note: " + esc(s.note) : ""))
++      .bindPopup("<b>" + esc(s.id) + " · " + esc(s.name) + "</b><br>Status: " + esc(s.status) + (s.provenance ? "<br>Source: " + esc(s.provenance) : "") + "<br>" + esc(role) + (s.use_reason ? " (" + esc(s.use_reason) + ")" : "") + (s.type ? "<br>Type: " + esc(s.type) : "") + (s.note ? "<br>Note: " + esc(s.note) : ""))
+       .addTo(siteGroup);
+   });
+ }
+@@ -367,12 +378,12 @@
+     DIRS.map(d => esc(d + ": " + pctTxt(c.per[d].cov, c.per[d].n))).join(" · ") + "<br>" + esc(scenLabel() + ", within " + state.T + " min. Assumption, not a measurement.");
+   const box = $("set-box");
+   if (state.posts === "all") {
+-    box.innerHTML = "<div class='muted'>Sites in use</div>All " + ids.length + " main sites: " + esc(ids.join(", ")) + "<div class='muted'>" + esc(D.site_note) + "</div>";
++    box.innerHTML = "<div class='muted'>Sites in use</div>All " + ids.length + " main sites: " + esc(ids.join(", ")) + "<div class='muted'>" + esc(SET().site_note) + "</div>";
+   } else {
+-    const b = D.best[state.scen][String(state.T)][String(state.posts)];
+-    box.innerHTML = "<div class='muted'>Exact-optimal set for " + esc(state.posts) + (state.posts == 1 ? " post" : " posts") + " (full enumeration)</div><b>" + esc(b.sites.join(", ")) +
+-      "</b><div>Coverage: " + esc(b.pct.toFixed(2)) + "% of all sample points</div><div class='muted'>" + esc(b.tied) + " combination(s) tie for best · greedy " + esc(b.greedy_pct) + "%" +
+-      (b.even_pct !== "" ? " · evenly spaced " + esc(b.even_pct) + "%" : "") + " · " + esc(b.comparison) + "<br>" + esc(D.site_note) + "</div>";
++    const b = SET().best[state.scen][String(state.T)][String(state.posts)];
++    box.innerHTML = "<div class='muted'>Exact-optimal set for " + esc(state.posts) + (state.posts == 1 ? " post" : " posts") + " (exact optimum)</div><b>" + esc(b.sites.join(", ")) +
++      "</b><div>Coverage: " + esc(b.pct.toFixed(2)) + "% of all sample points</div><div class='muted'>" + esc(b.tied === "" ? "ties not counted (branch and bound)" : b.tied + " combination(s) tie for best") + " · greedy " + esc(b.greedy_pct) + "%" +
++      (b.even_pct !== "" ? " · evenly spaced " + esc(b.even_pct) + "%" : "") + " · " + esc(b.comparison) + "<br>" + esc(SET().site_note) + "</div>";
+   }
+   const list = $("gaps"); list.innerHTML = ""; let nG = 0;
+   DIRS.forEach(d => runs(c.flags[d]).forEach(([a, b]) => {
+@@ -400,7 +411,7 @@
+   $("log").prepend(tr);
+ }
+ function nearestThree(d, i) {
+-  return D.matrix_sites.map(id => ({ id: id, t: D.times[state.scen][d][siteIdx(id)][i] })).filter(x => x.t !== "").sort((a, b) => a.t - b.t).slice(0, 3);
++  return SET().matrix_sites.map(id => ({ id: id, t: SET().times[state.scen][d][siteIdx(id)][i] })).filter(x => x.t !== "").sort((a, b) => a.t - b.t).slice(0, 3);
+ }
+ function stopTimer() { if (sim.timer) { clearInterval(sim.timer); sim.timer = null; } }
+ function startIncident(d, i) {
+@@ -418,7 +429,7 @@
+   const inc = sim.incident; inc.cur++; inc.waited = 0;
+   if (inc.cur >= inc.cands.length) { inc.closed = true; stopTimer(); logEvent("no acknowledgement from any of the three nearest sites", "simulated outcome; incident closed"); renderIncident(); return; }
+   const c = inc.cands[inc.cur]; c.state = "alerted";
+-  const s = D.sites.find(x => x.id === c.id);
++  const s = SET().sites.find(x => x.id === c.id);
+   simGroup.eachLayer(l => { if (l._simLine) simGroup.removeLayer(l); });
+   const ln = L.polyline([[inc.p.lat, inc.p.lon], [s.lat, s.lon]], { color: css("--sim"), weight: 2, dashArray: "6 6" }); ln._simLine = true; ln.addTo(simGroup);
+   logEvent("simulated alert shown for " + c.id, "acknowledgement window " + D.ack_window_s + " s; modelled time " + c.t.toFixed(1) + " min (assumed); no message sent");
+@@ -456,7 +467,7 @@
+     "<div class='muted'>Official emergency number contacted in parallel: display only, nothing is called.</div>" +
+     "<div class='muted'>Three nearest main sites by " + esc(inc.scen) + ". Times are assumptions.</div>";
+   inc.cands.forEach((c, k) => {
+-    const s = D.sites.find(x => x.id === c.id), act = k === inc.cur && !inc.closed;
++    const s = SET().sites.find(x => x.id === c.id), act = k === inc.cur && !inc.closed;
+     h += "<div class='cand" + (act ? " active" : "") + (c.state === "acknowledged" ? " ack" : "") + ((c.state === "timed out" || c.state === "marked no response") ? " done" : "") + "'><b>" + (k + 1) + ". " + esc(c.id) + "</b> · " +
+       esc(c.t.toFixed(1)) + " min (assumed) · <i>" + esc(c.state) + "</i><div class='muted'>" + esc(s.name) + " · " + esc(s.status) + "</div>";
+     if (act) h += "<div class='bar'><i></i></div><div class='muted left'></div><div class='row'><button id='b-ack'>Acknowledge (simulated)</button><button id='b-no'>Mark no response</button></div>";
+@@ -490,6 +501,12 @@
+   map.closePopup(); render(); setTimeout(() => map.invalidateSize(), 50);
+ }
+ $("tab-coverage").onclick = () => setMode("coverage"); $("tab-dispatch").onclick = () => setMode("dispatch");
++$("siteset").onchange = e => {
++  state.set = +e.target.value;
++  stopTimer(); if (sim.incident && !sim.incident.closed) { sim.incident.closed = true; logEvent("simulation stopped", "site set changed"); }
++  simGroup.clearLayers(); sim.incident = null; renderIncident(); map.closePopup();
++  refreshSetUI(); render();
++};
+ $("scen").onchange = e => { state.scen = e.target.value; render(); };
+ $("thr").onchange = e => { state.T = +e.target.value; render(); };
+ $("posts").onchange = e => { state.posts = e.target.value === "all" ? "all" : +e.target.value; render(); };
+@@ -497,11 +514,11 @@
+ // Self-check: recompute every exact-optimal coverage in the page and compare with the table values embedded from Python.
+ window.selfCheck = () => {
+   const keep = Object.assign({}, state), bad = []; let n = 0;
+-  D.scenarios.forEach(s => D.thresholds.forEach(T => Object.keys(D.best[s.key][String(T)]).forEach(p => {
+-    state.scen = s.key; state.T = T; state.posts = +p; const c = coverage(activeSites()); n++;
+-    const js = Math.round(10000 * c.cov / c.n) / 100, py = D.best[s.key][String(T)][p].pct;
+-    if (Math.abs(js - py) > 0.005) bad.push([s.key, T, p, js, py]);
+-  })));
++  D.sets.forEach((x, k) => D.scenarios.forEach(s => D.thresholds.forEach(T => Object.keys(x.best[s.key][String(T)]).forEach(p => {
++    state.set = k; state.scen = s.key; state.T = T; state.posts = +p; const c = coverage(activeSites()); n++;
++    const js = Math.round(10000 * c.cov / c.n) / 100, py = x.best[s.key][String(T)][p].pct;
++    if (Math.abs(js - py) > 0.005) bad.push([x.label, s.key, T, p, js, py]);
++  }))));
+   Object.assign(state, keep); return { checked: n, mismatches: bad };
+ };
+ render();
+@@ -525,8 +542,21 @@
+     return js, re.sub(r"url\(images/([A-Za-z0-9_.-]+\.png)\)", inline, css)
+ 
+ 
+-def write_map(data_dir: Path, rdir: Path, sites_path: Path, matrix_path: Path, out_path: Path, label: str) -> Path:
++SET_KEYS = ("label", "site_note", "sites_file", "matrix_file", "matrix_sites", "sites", "times", "best")
++
++
++def write_map(data_dir: Path, rdir: Path, sites_path: Path, matrix_path: Path, out_path: Path, label: str,
++              extra_sets: list[tuple[str, Path, Path]] | None = None) -> Path:
++    """extra_sets: further (label, sites file, matrix file) site sets the page can switch to. The corridor, sample
++    points and crash pins are shared; each set has its own sites, travel times and exact-optimal post sets."""
+     data = build_data(data_dir, rdir, sites_path, matrix_path, label)
++    sets = [{k: data.pop(k) for k in SET_KEYS}]
++    for lab, sp, mp in extra_sets or []:
++        other = build_data(data_dir, rdir, sp, mp, lab)
++        if [x["key"] for x in other["scenarios"]] != [x["key"] for x in data["scenarios"]]:
++            raise ValueError(f"Site set {lab!r} has different scenario columns from the first set; rebuild its matrix.")
++        sets.append({k: other[k] for k in SET_KEYS})
++    data["sets"] = sets
+     payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("</", "<\\/")
+     js, css = leaflet_assets()
+     # Fill the template in one pass so text inside the library or the data can never be mistaken for a placeholder.
+@@ -546,10 +576,16 @@
+     ap.add_argument("--matrix", default=None, help="Saved corridor matrix for that site list")
+     ap.add_argument("--label", default="desk baseline, 13 Dec 2026, unverified candidate sites")
+     ap.add_argument("--out", default=str(here / "outputs" / "map.html"))
++    ap.add_argument("--compare-sites", default=None, help="A second site list the page can switch to (for example candidate_sites_merged.csv)")
++    ap.add_argument("--compare-matrix", default=None, help="Saved corridor matrix for the second site list")
++    ap.add_argument("--compare-label", default="desk merged, 14 Dec 2026, unverified desk candidates")
+     args = ap.parse_args()
++    if bool(args.compare_sites) != bool(args.compare_matrix):
++        ap.error("--compare-sites and --compare-matrix must be given together")
+     data_dir, rdir = Path(args.data_dir), Path(args.routing_dir)
+     out = write_map(data_dir, rdir, Path(args.sites) if args.sites else data_dir / "candidate_sites.csv",
+-                    Path(args.matrix) if args.matrix else rdir / "corridor_travel_time_matrix_osrm.csv", Path(args.out), args.label)
++                    Path(args.matrix) if args.matrix else rdir / "corridor_travel_time_matrix_osrm.csv", Path(args.out), args.label,
++                    [(args.compare_label, Path(args.compare_sites), Path(args.compare_matrix))] if args.compare_sites else None)
+     print(f"Wrote {out} ({out.stat().st_size / 1024:.0f} kB). Open it in a browser (only the background tiles need a connection); the dispatch mode is a SIMULATION and sends nothing.")
+ 
+ 
+--- a/reproduce.py
++++ b/reproduce.py
+@@ -83,7 +83,13 @@
+     finally:
+         sys.argv = argv
+ 
+-    map_path = build_map.write_map(HERE, rdir, sites, matrix, out_root / "map.html", "desk baseline, 13 Dec 2026, unverified candidate sites")
++    merged_sites, merged_matrix = HERE / "candidate_sites_merged.csv", rdir / "corridor_travel_time_matrix_osrm_merged.csv"
++    extra = None
++    if merged_sites.exists() and merged_matrix.exists():
++        merged_dir = SC.run(merged_matrix, merged_sites, sites, out_root, "desk_merged", quiet=True)
++        print(f"   Merged-list coverage tables rebuilt in {merged_dir} (unverified desk candidates)")
++        extra = [("desk merged, 14 Dec 2026, unverified desk candidates", merged_sites, merged_matrix)]
++    map_path = build_map.write_map(HERE, rdir, sites, matrix, out_root / "map.html", "desk baseline, 13 Dec 2026, unverified candidate sites", extra)
+     print(f"4. Map rebuilt: {map_path}")
+ 
+     ok = True
+--- a/README.md
++++ b/README.md
+@@ -100,6 +100,8 @@
+ | `routing_point_overrides.csv` | the reviewed crash-pin file: pending, excluded or proxy status per incident |
+ | `geocode_queries.csv` | place-name queries used for suggestions only |
+ | `field_verification_only.csv` | what cannot be known from desk research; all "Not completed" |
++| `round5_candidate_register.csv` | the Round-5 desk register as supplied: 54 rows (47 fuel, 5 restaurant, 1 dhaba, 1 toll), 27 with coordinates |
++| `candidate_sites_merged.csv` | 60 unverified desk candidates built by `merge_desk_sites.py`; 40 main, 20 sensitivity_only |
+ | `census_template.csv`, `census_EXAMPLE_not_real.csv` | field census template and a made-up example |
+ 
+ Scripts:
+@@ -112,6 +114,7 @@
+ | `compare_routed_placements.py` | no | placement comparison on the crash-pin matrix (pipeline check only) |
+ | `import_census.py` | no | validate and import a field census |
+ | `photos_to_census.py` | no | draft census CSV from the GPS position and capture time in phone photos |
++| `merge_desk_sites.py` | no | merge `candidate_sites.csv`, the Round-5 register rows that have coordinates, and the OSM fuel and restaurant pins into `candidate_sites_merged.csv`, with provenance and a merge log |
+ | `review_osm_facilities.py` | no | OSM-mapped facilities near the modelled stretch and inside its uncovered gaps (leads for a field check) |
+ | `build_map.py` | no | `outputs/map.html` |
+ | `reproduce.py` | no (blocked) | rebuild all tables and the map, and compare with the saved run-5 tables |
+@@ -198,13 +201,22 @@
+ | southbound | 72–75 | 4 km | 16.09532, 80.14673 | 16.06952, 80.13990 |
+ 
+ The southern 12 to 15 km northbound, at the Chilakaluripet end, is uncovered in every scenario and threshold.
++
++### Desk merged, 14 Dec 2026, unverified desk candidates
++
++A second site list, `candidate_sites_merged.csv`, combines three desk sources: `candidate_sites.csv`, the Round-5 register rows that have coordinates, and the OSM fuel and restaurant pins within 500 m of the modelled stretch. **Every site in it is an unverified desk candidate**: a locator listing, a register row or an OSM pin. None has been visited. Records of the same type from different sources within 150 m are treated as one place; every merge is listed in `outputs/desk_merged/merge_log.csv`. A site more than 300 m from the modelled stretch is sensitivity_only, which under this rule includes S29 and S30 (about 1.5 km beyond the northern end). OSRM tables for all 60 sites were fetched on 14 Dec 2026 (`routing_output/corridor_travel_time_matrix_osrm_merged.csv`); no site snapped more than 150 m.
++
++- 60 sites: 40 main, 20 sensitivity_only. The 27 register rows without coordinates are in `outputs/desk_merged/round5_rows_without_coordinates.csv`; nothing was geocoded or guessed.
++- Coverage tables are in `outputs/desk_merged/`, and the map has a site-set switch (desk baseline / desk merged). The two lists are not nested (the merged list drops S29 and S30 from the main set), so the figures are two separate desk scenarios, not a before and after.
++- With 40 main sites the exact optimum is found by branch and bound instead of listing every combination (checked against full enumeration in the tests); the number of tied combinations is then not counted, and evenly spaced placement is not computed because the new sites have no `pos_km`.
++- **Southern end.** No merged site within 300 m of the stretch lies on the first 11 km northbound. F001 is a Jio-bp locator listing, not a verified or operating site; its listed coordinates are about 1.6 km from the modelled stretch, and S17's are about 1.2 km away, so both are sensitivity_only here. This is a gap in the coordinate-bearing desk inventory, not evidence that no facility exists there.
+ 
+ ### Tests
+ 
+-`python -m pytest -q`: 9 passed (14 Dec 2026).
++`python -m pytest -q`: 10 passed (14 Dec 2026).
+ 
+ - coverage percentages, exact, greedy and evenly spaced placement, inclusive threshold and uncovered-stretch rules on a tiny hand-made fixture (not real data);
+-- a case where exact placement beats greedy;
++- a case where exact placement beats greedy, and branch and bound against full enumeration;
+ - `reproduce.py`, run with the network blocked, matches the saved run-5 tables exactly and writes the map;
+ - the census importer refuses the example file;
+ - the photo reader returns the known position and time from synthetic images, reports photos without GPS, guesses nothing, and does not overwrite a draft.
+--- a/routing_point_overrides.csv
++++ b/routing_point_overrides.csv
+@@ -3,5 +3,5 @@
+ D02,,,"Reported near Ganapavaram on the Chilakaluripet bypass",https://www.thehansindia.com/andhra-pradesh/tragic-accident-claims-lives-of-five-students-in-palnadu-district-1028662,5,pending,missing_coordinates,"Find an independent pin on/near the reported bypass segment; village centroid alone may be insufficient"
+ D03,,,"Reported near Ankireddypalem Y Junction; previous pin duplicated candidate S33",https://newsonair.gov.in/seven-killed-five-injured-in-road-accidents-in-andhra-pradesh,2,pending,replace_circular_pin,"Use a separately sourced junction/road pin; do not copy S33's candidate-site coordinates"
+ D04,,,"Reported near Boyapalem, Yadlapadu mandal",https://www.andhrajyothy.com/2026/andhra-pradesh/guntur/palnadu-lorry-accident-boyapalem-yadlapadu-two-trucks-catch-fire-drivers-trapped-vvnp-1537801.html,4,pending,missing_coordinates,"Find a defensible point on the relevant NH-16 segment; retain uncertainty"
+-D05,16.256533,80.420309,"Etukuru-road reference pin; report may be off NH-16 mainline",https://m.sakshipost.com/news/andhrapradesh/traffic-dcp-s-daughter-dies-road-accident-481635,3,excluded_from_main_sample,proxy_off_corridor,"snapped to Guntur - Parchuru Road; excluded from the main sample unless the incident is independently located on the target corridor"
++D05,16.256533,80.420309,"Etukuru-road reference pin; report may be off NH-16 mainline",https://m.sakshipost.com/news/andhrapradesh/traffic-dcp-s-daughter-dies-road-accident-481635,3,excluded_from_main_sample,proxy_off_corridor,"snapped to Guntur - Parchuru Road; excluded from the main sample unless the incident is independently located on the target corridor; pin coordinates are identical to round5 register site S34 (IndianOil Aaradhya Fuels, Sy 65/A Etukuru, register note: Etukuru Road; off NH-16), further evidence that the D05 pin is a fuel-station location and not a crash location"
+ D06,16.089170,80.167220,"Chilakaluripet town-centre reference pin; not the reported bypass crash site",https://newsonair.gov.in/andhra-pradesh-6-killed-10-injured-in-road-accident-on-chilakaluripet-national-highway-in-palnadu/,3,sensitivity_only,town_proxy_not_crash,"Replace with an independently mapped bypass location before including in a primary run"
+--- a/routing_output/routing_point_overrides.csv
++++ b/routing_output/routing_point_overrides.csv
+@@ -3,5 +3,5 @@
+ D02,,,"Reported near Ganapavaram on the Chilakaluripet bypass",https://www.thehansindia.com/andhra-pradesh/tragic-accident-claims-lives-of-five-students-in-palnadu-district-1028662,5,pending,missing_coordinates,"Find an independent pin on/near the reported bypass segment; village centroid alone may be insufficient"
+ D03,,,"Reported near Ankireddypalem Y Junction; previous pin duplicated candidate S33",https://newsonair.gov.in/seven-killed-five-injured-in-road-accidents-in-andhra-pradesh,2,pending,replace_circular_pin,"Use a separately sourced junction/road pin; do not copy S33's candidate-site coordinates"
+ D04,,,"Reported near Boyapalem, Yadlapadu mandal",https://www.andhrajyothy.com/2026/andhra-pradesh/guntur/palnadu-lorry-accident-boyapalem-yadlapadu-two-trucks-catch-fire-drivers-trapped-vvnp-1537801.html,4,pending,missing_coordinates,"Find a defensible point on the relevant NH-16 segment; retain uncertainty"
+-D05,16.256533,80.420309,"Etukuru-road reference pin; report may be off NH-16 mainline",https://m.sakshipost.com/news/andhrapradesh/traffic-dcp-s-daughter-dies-road-accident-481635,3,excluded_from_main_sample,proxy_off_corridor,"snapped to Guntur - Parchuru Road; excluded from the main sample unless the incident is independently located on the target corridor"
++D05,16.256533,80.420309,"Etukuru-road reference pin; report may be off NH-16 mainline",https://m.sakshipost.com/news/andhrapradesh/traffic-dcp-s-daughter-dies-road-accident-481635,3,excluded_from_main_sample,proxy_off_corridor,"snapped to Guntur - Parchuru Road; excluded from the main sample unless the incident is independently located on the target corridor; pin coordinates are identical to round5 register site S34 (IndianOil Aaradhya Fuels, Sy 65/A Etukuru, register note: Etukuru Road; off NH-16), further evidence that the D05 pin is a fuel-station location and not a crash location"
+ D06,16.089170,80.167220,"Chilakaluripet town-centre reference pin; not the reported bypass crash site",https://newsonair.gov.in/andhra-pradesh-6-killed-10-injured-in-road-accident-on-chilakaluripet-national-highway-in-palnadu/,3,sensitivity_only,town_proxy_not_crash,"Replace with an independently mapped bypass location before including in a primary run"
+--- a/tests/test_coverage.py
++++ b/tests/test_coverage.py
+@@ -83,3 +83,13 @@
+ def test_importer_refuses_the_example_file():
+     r = subprocess.run([sys.executable, str(ROOT / "import_census.py"), str(ROOT / "census_EXAMPLE_not_real.csv")], capture_output=True, text=True)
+     assert r.returncode == 2 and "REFUSED" in r.stderr
++
++
++def test_branch_and_bound_gives_the_same_optimum_as_enumeration():
++    rng = np.random.default_rng(7)
++    for _ in range(60):
++        cov = rng.random((int(rng.integers(3, 11)), int(rng.integers(5, 30)))) < 0.25
++        for p in range(1, min(cov.shape[0], 5) + 1):
++            chosen, n = SC.exact_best_branch_and_bound(cov, p)
++            assert n == SC.exact_best(cov, p)[1]
++            assert len(chosen) == p and int(cov[list(chosen)].any(axis=0).sum()) == n
