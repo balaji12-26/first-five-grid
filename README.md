@@ -11,7 +11,8 @@ Read every number here with four limits in mind:
 
 ## 1. Theme and problem
 
-- TODO(team): state the organisers' theme and the problem statement in their wording. The files record only that this is a road-safety hackathon entry called "First-Five Grid".
+- Theme 03, Emergency Care that Saves Crash Victims.
+- Road users protected: crash victims on a rural national highway, chiefly two-wheeler riders and car occupants.
 - Stretch studied: NH-16 from the Chilakaluripet bypass to Tadepalli, on the approach to Vijayawada.
 - Question the kit answers: if people at existing roadside sites were asked to go to a crash, which parts of the highway could they reach within 5, 10 or 15 minutes, how many posts would be needed, and where are the gaps?
 - What is not established: whether anyone at these sites can or will respond. `field_verification_only.csv` lists what only field work can settle (night staffing, first-aid kit, training, willingness, legal access, measured travel time, real alert response). Every item is still "Not completed".
@@ -38,13 +39,15 @@ Read every number here with four limits in mind:
 
 **The modelled stretch.** The northern ~10 km of the modelled stretch lacks an NH16 ref in OpenStreetMap. It runs on the road named "Vijayawada - Mangalagiri Road - Old NH16 Road" and was accepted on the basis of the road name, site positions and the tender's chainage range, pending field confirmation. Sample points on it are flagged "named Old NH16 Road, no NH16 ref tag; alignment to be confirmed in the field on 14 Dec", and coverage is reported both for all points and for NH16-ref points only. The Service Road steps and U-turn produced by routing through the S30 pin are dropped, so the stretch ends where the Old NH16 Road step ends; S29 and S30 sit about 1.5 km beyond that end.
 
-**Crash pins.** Six news-derived incidents are in `crash_demand_main.csv`. Only D01 and D06 are routed, both to approximate proxy pins (a settlement pin and a town-centre pin). D02, D03 and D04 have no pin and stay pending; D05 is excluded from the main sample (its pin snapped to Guntur - Parchuru Road). Crash pins are entered only by the team after checking; no script chooses one.
+**Crash pins.** Six news-derived incidents are in `crash_demand_main.csv`. Only D01 and D06 are routed, both to approximate proxy pins (a settlement pin and a town-centre pin). D02, D03 and D04 have no pin, D06 has only the town-centre proxy, and none of the four was resolved. D05 is excluded from the main sample (its pin snapped to Guntur - Parchuru Road). Crash data is not part of the coverage result. Crash pins are entered only by the team after checking; no script chooses one.
 
 ## 4. Setup and run steps
 
 **Python 3.12 or newer is required** (the versions pinned in `requirements.txt` need it; last run on Python 3.12.16). The macOS system Python 3.9 will not work: it cannot complete the TLS handshake with the public OSRM server.
 
 ```bash
+git clone https://github.com/balaji12-26/first-five-grid.git
+cd first-five-grid
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
@@ -56,7 +59,13 @@ python -m pip install -r requirements.txt
 python reproduce.py
 ```
 
-Then open `outputs/map.html` in a browser. The data and the Leaflet library are inside the file; only the background map tiles need a connection. Without one, the corridor, sites and coverage are drawn on a plain background.
+Then serve the map on this computer and open <http://localhost:8765/map.html> (stop the server with Ctrl+C):
+
+```bash
+python -m http.server 8765 --bind 127.0.0.1 --directory outputs
+```
+
+Do not open `outputs/map.html` by double-clicking it: OpenStreetMap's tile server refuses pages opened straight from disk, and "Access blocked" images appear behind the map. The data and the Leaflet library are inside the file; only the background tiles need a connection. Without one, the corridor, sites and coverage are drawn on a plain background.
 
 **Run the tests:**
 
@@ -101,8 +110,8 @@ Inputs:
 | `geocode_queries.csv` | place-name queries used for suggestions only |
 | `field_verification_only.csv` | what cannot be known from desk research; all "Not completed" |
 | `round5_candidate_register.csv` | the Round-5 desk register as supplied: 54 rows (47 fuel, 5 restaurant, 1 dhaba, 1 toll), 27 with coordinates |
-| `candidate_sites_merged.csv` | 60 unverified desk candidates built by `merge_desk_sites.py`; 40 main, 20 sensitivity_only |
-| `candidate_sites_merged_visual.csv` | the merged list with S28 and S26 sensitivity_only (no station structure visible at the pin in imagery of unknown date); no record deleted |
+| `candidate_sites_merged.csv` | 60 unverified desk candidates built by `merge_desk_sites.py`; 42 main, 18 sensitivity_only |
+| `candidate_sites_merged_visual.csv` | the merged list with S28 and S26 sensitivity_only (no station structure visible at the pin in imagery of unknown date): 40 main, 20 sensitivity_only; no record deleted |
 | `evidence/` | the satellite-imagery inspection report (unchanged), `visual_observations.csv`, `site_visual_assessments.csv`, `spot_checks.csv` and `unverified_leads.csv` |
 | `census_template.csv`, `census_EXAMPLE_not_real.csv` | field census template and a made-up example |
 
@@ -120,7 +129,8 @@ Scripts:
 | `southern_gap.py` | only with `--fetch` | OSRM routes from S28, S26, F001 and S17 to northbound sample points 0, 5, 10 and 14; where each joins the northbound carriageway; crossings used |
 | `compare_imagery_routing.py` | no | sets the satellite-imagery observations in `evidence/` against the saved OSRM routing and lists open discrepancies |
 | `record_demo.py` | map tiles only | records the seven demo clips of `outputs/map.html` at 1920x1080 and joins them into `deck_assets/demo_silent.mp4`; stops if the background tiles fail. Uses the installed Google Chrome, and ffmpeg if present, otherwise `mp4_tool.swift` on macOS |
-| `build_deck.py` | no | builds `pitch_deck.pptx` (ten slides, sources in the speaker notes) with the map screenshots in `deck_assets/`, and checks slide count and text fit |
+| `build_deck.py` | no | builds an earlier draft of the deck, `pitch_deck_draft.pptx`, with the map screenshots in `deck_assets/`; it never writes `pitch_deck.pptx` |
+| `build_idea_doc.py` | no | builds `idea_description.docx` |
 | `review_osm_facilities.py` | no | OSM-mapped facilities near the modelled stretch and inside its uncovered gaps (leads for a field check) |
 | `build_map.py` | no | `outputs/map.html` |
 | `reproduce.py` | no (blocked) | rebuild all tables and the map, and compare with the saved run-5 tables |
@@ -305,29 +315,36 @@ Per-gap lists with names, types and coordinates are in `outputs/osm_facility_rev
 - **Environment.** The macOS system Python 3.9 cannot reach the OSRM server (TLS).
 - **Map.** Background tiles need a connection; offline, the page shows the corridor, sites and coverage on a plain background with a small note.
 
-### Field results
+### Field work: none carried out
 
-- TODO(team): field census of 14 Dec: number of sites field-checked, moved or found closed, and the rebuilt coverage tables for that site list.
-- TODO(team): confirm or correct the Old NH16 Road alignment after the field check.
-- TODO(team): measured journey times, if collected, next to the assumed scenario times.
-- TODO(team): reviewed pins for D02, D03 and D04, and a better-supported pin for D06.
-- TODO(team): rerun `fetch-sites` when the Overpass road-ways query is available, to check sites against the OSM NH16 centreline.
-- TODO(team): field-check S28, S26 and S17 (no station structure visible in imagery of unknown date), F001, the Shiva Filling Station lead, and the access questions listed under "Southern bypass: two independent desk checks".
-- TODO(team): field-check the OSM facility leads in `outputs/osm_facility_review/` before treating any as a candidate site.
+No field visit, timed journey or site interview was carried out. These are limitations of the result, not pending results:
+
+- **Sites:** none was visited. Whether any site exists as listed, is open, staffed, trained or willing to respond is not known. This includes S28, S26 and S17 (no station structure visible in imagery of unknown date), F001, the Shiva Filling Station lead, and the OSM facility leads in `outputs/osm_facility_review/`.
+- **Travel times:** no journey was timed. All scenario times are assumptions applied to OSRM routes.
+- **Road alignment:** the Old NH16 Road section was not confirmed on the ground, and sites were not checked against the OSM NH16 centreline because the Overpass road-ways query never succeeded.
+- **Access:** the questions listed under "Southern bypass: two independent desk checks" were not answered.
+- **Crash pins:** D02, D03, D04 and D06 were not resolved. Crash data is not part of the coverage result.
+
+Next steps, none of them started: a field census of the sites with `census_template.csv`, timed runs to set beside the assumed times, a ground check of the alignment and the median on the southern bypass, and official crash or black-spot locations.
 
 ## 7. Demo and pitch links
 
-- Local demo: run `python reproduce.py`, then open `outputs/map.html`.
-- TODO(team): link to the hosted map or demo video.
+- Local demo: run `python reproduce.py`, then serve and open the map as shown in section 4.
+- Demo video with narration: link to be added.
 - Demo video, no sound: `deck_assets/demo_silent.mp4` (116 s), made of `demo_clip_1.mp4` to `demo_clip_7.mp4`. Rebuild with `python record_demo.py`. The dispatch part is a SIMULATION.
 - The recording enlarges on-screen text for readability; no numbers or labels differ from the map.
-- Pitch deck: `pitch_deck.pptx` in this repository, rebuilt with `python build_deck.py`. Its square-bracket placeholders are still to be filled in by hand.
-- TODO(team): link to the hosted pitch deck, if one is published.
-- TODO(team): link to the code repository.
+- Pitch deck: [`pitch_deck.pptx`](pitch_deck.pptx). The final deck is finished by hand; `build_deck.py` produces the earlier draft.
+- Idea description: [`idea_description.docx`](idea_description.docx).
+- Narration: [`deck_assets/voiceover_script.md`](deck_assets/voiceover_script.md).
+- Code repository: <https://github.com/balaji12-26/first-five-grid>.
 
 ## 8. Team roles
 
-- TODO(team): names and roles.
+Team CityCoders:
+
+- Lakshmi Balaji Reddy Kamjula: Routing, Data Engineering & Optimisation
+- Rishitha Kamjula: Research, Road safety and validation
+- Venkata Chetan Reddy Kamjula: Application, Integration & Demonstration
 
 ## CREDITS
 
@@ -335,7 +352,7 @@ Per-gap lists with names, types and coordinates are in `outputs/osm_facility_rev
 - Routing: OSRM (Open Source Routing Machine), public demo server, <https://project-osrm.org/>.
 - Geocoding: Nominatim, <https://nominatim.org/>.
 - Map library: Leaflet 1.9.4, BSD 2-Clause License, © 2010-2023 Volodymyr Agafonkin and © 2010-2011 CloudMade, <https://leafletjs.com/>. Bundled in `vendor/leaflet-1.9.4/` (downloaded once from unpkg on 14 Dec 2026; licence text and checksums are in that folder) and embedded in `outputs/map.html`.
-- Python libraries: pandas, NumPy, Requests, Pillow, pytest.
+- Python libraries: pandas, NumPy, Requests, Pillow, Playwright, python-docx, python-pptx, pytest.
 
 Candidate site pins come from the fuel companies' locator pages and one NHAI toll page:
 

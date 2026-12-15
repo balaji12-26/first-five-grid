@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""First-Five Grid: build pitch_deck.pptx. Local files only; no network calls.
+"""First-Five Grid: build pitch_deck_draft.pptx, the earlier draft of the deck. Local files only; no network calls.
+
+The final pitch_deck.pptx is finished by hand and is not touched by this script.
 
   python build_deck.py
 
@@ -292,7 +294,7 @@ def check(out_path: Path) -> list[str]:
 
 
 def main() -> int:
-    out = HERE / "pitch_deck.pptx"
+    out = HERE / "pitch_deck_draft.pptx"      # never pitch_deck.pptx: that one is finished by hand
     for line in build(out):
         print(line)
     problems = check(out)

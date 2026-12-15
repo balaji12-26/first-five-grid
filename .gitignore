@@ -13,3 +13,5 @@ desktop.ini
 *~
 # Temporary files the macOS video encoder leaves beside its output
 *.sb-*
+# Earlier draft written by build_deck.py
+pitch_deck_draft.pptx
