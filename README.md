@@ -336,6 +336,7 @@ About ₹12,000 per post in the first year: one shared first-aid kit, two traine
 - Local demo: run `python reproduce.py`, then serve and open the map as shown in section 4.
 - Demo video, no sound: `deck_assets/demo_silent.mp4` (116 s), made of `demo_clip_1.mp4` to `demo_clip_7.mp4`. Rebuild with `python record_demo.py`. The dispatch part is a SIMULATION.
 - The recording enlarges on-screen text for readability; no numbers or labels differ from the map.
+- Demo video with narration: <https://drive.google.com/file/d/1ERBEkcC_WEV-rV2FobfLzrPmsyopCBex/view?usp=sharing>
 - Pitch deck: [`pitch_deck.pdf`](pitch_deck.pdf), finished by hand. `build_deck.py` produces the earlier draft, `pitch_deck_draft.pptx`.
 - Idea description: [`idea_description.docx`](idea_description.docx).
 - Narration: [`deck_assets/voiceover_script.md`](deck_assets/voiceover_script.md).
@@ -343,7 +344,7 @@ About ₹12,000 per post in the first year: one shared first-aid kit, two traine
 
 ## 8. Team roles
 
-Team CityCoders:
+Team CityCoders, SRM-AP:
 
 - Lakshmi Balaji Reddy Kamjula: Routing, Data Engineering & Optimisation
 - Rishitha Kamjula: Research, Road safety and validation

@@ -18,8 +18,8 @@ from docx.shared import Cm, Pt, RGBColor
 HERE = Path(__file__).resolve().parent
 TEAM = "CityCoders"
 MEMBERS = ["Lakshmi Balaji Reddy Kamjula", "Rishitha Kamjula", "Venkata Chetan Reddy Kamjula"]
-COLLEGE = ""            # added to the team line when filled in
-TEAM_LINE = f"{TEAM}: {', '.join(MEMBERS)}" + (f". {COLLEGE}" if COLLEGE else "")
+COLLEGE = "SRM-AP"
+TEAM_LINE = f"{TEAM}, {COLLEGE}: {', '.join(MEMBERS)}"
 
 TEXT = """First-Five Grid: planning where roadside first responders should be
 
