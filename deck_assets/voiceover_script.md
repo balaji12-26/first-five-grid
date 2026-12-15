@@ -53,13 +53,11 @@ Note: Four posts are held on screen from 4.0 s to 12.4 s. Read the three sentenc
 
 | Start (s) | Sentence |
 |---|---|
-| 1.8 | When a crash is reported, the three nearest posts are listed and the closest is alerted. |
-| 8.4 | If it does not answer, the alert moves to the next, and every step is logged. |
+| 1.8 | When a crash is reported, the three nearest posts are listed and the closest alerted. |
+| 8.4 | If it does not answer, the alert moves on, and every step is logged. |
 | 14.6 | This part is a simulation. |
 
 Spare time: 1.3 s (1.4 s)
-
-Note: The first two sentences are placed to follow the screen and need a slightly quicker read, about 145 and 155 words a minute, to finish before the next one starts.
 
 ## Clip 6 (16 s; starts at 88 s in the joined video)
 
