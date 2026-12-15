@@ -162,6 +162,12 @@ class Clip:
 
 # ---------- the seven clips: prepare_N runs before the clip, act_N is what is seen ----------
 def prepare_1(c: Clip) -> None:
+    # Leaflet draws lines only a little beyond the visible edge and redraws them when a pan ends, so a long pan could
+    # outrun the red line. Draw further out, and watch the drawn area during the clip.
+    c.js("""() => { map._renderer.options.padding = 0.8; map.fire('moveend'); window.lineCut = 0;
+        map.on('move', () => { if (map._animatingZoom || map._flyToFrame) return;
+          const b = map._renderer._bounds, s = map.containerPointToLayerPoint([0, 0]), z = map.getSize();
+          if (b && (s.x < b.min.x || s.y < b.min.y || s.x + z.x > b.max.x || s.y + z.y > b.max.y)) window.lineCut++; }); }""")
     for p in NORTHWARD:
         c.view(p, 14)
     c.view(BYPASS[0], 12)
@@ -181,9 +187,12 @@ def act_1(c: Clip) -> None:
     c.fly(*SOUTH, 2.8)
     c.move(W * 0.80, H * 0.62, 1.2)
     c.until(6.2)
+    c.js("() => { window.lineCut = 0; }")
     for k, p in enumerate(NORTHWARD):
         c.pan(p, 2.6)
         c.until(6.2 + 2.65 * (k + 1))
+    cut = c.js("() => window.lineCut")
+    c.expect(f"the red line was cut off during the pan ({cut} times)", cut == 0)
     c.expect("the map did not end at the northern end of the bypass", abs(c.js("() => map.getCenter().lat") - NORTHWARD[-1][0]) < 0.01)
 
 
@@ -238,13 +247,30 @@ def prepare_4(c: Clip) -> None:
     c.move(*c.center("#thr"), 0.2)
 
 
+POST_STEPS = [(1, 1.0), (2, 2.0), (3, 3.0), (4, 4.0), (5, 12.5), (6, 12.85), (7, 13.2), (8, 13.55)]     # four posts held for the voiceover
+
+
 def act_4(c: Clip) -> None:
     c.move(*c.center("#posts"), 0.7)
     seen = []
-    for p in range(1, 9):
-        c.until(1.0 + 1.5 * (p - 1))
+    for p, t in POST_STEPS:
+        c.until(t)
         c.choose("#posts", str(p))
         seen.append(float(c.js("() => document.getElementById('cov-pct').textContent").rstrip("%")))
+        if p == 4:
+            # Same words and number as the page, shown as large as the main figure while the step is held.
+            before = c.js("() => document.getElementById('set-box').textContent")
+            even = c.js("""() => { const d = [...document.querySelectorAll('#set-box .muted')].find(x => x.textContent.includes('evenly spaced'));
+                const m = d && d.innerHTML.match(/evenly spaced [0-9.]+%/); if (!m) return null;
+                d.innerHTML = d.innerHTML.replace(m[0], "<span id='demo-even' class='big' style='display:block;color:var(--ink);margin:4px 0'>" + m[0] + "</span>"); return m[0]; }""")
+            c.expect("the evenly spaced figure was not found", bool(even))
+            c.expect("enlarging the evenly spaced figure changed the text", before == c.js("() => document.getElementById('set-box').textContent"))
+            for selector, start in (("#cov-pct", 5.2), ("#demo-even", 9.0)):
+                c.until(start)
+                r = c.js("""q => { const n = document.createRange(); n.selectNodeContents(document.querySelector(q)); const b = n.getBoundingClientRect(); return [b.right, b.top + b.height / 2]; }""", selector)
+                c.move(r[0] + 40, r[1], 0.9)           # beside the figure, never over it
+            c.until(11.5)
+            c.move(*c.center("#posts"), 0.8)
     c.expect(f"coverage did not rise with each post {seen}", seen == sorted(seen) and len(set(seen)) == 8)
 
 

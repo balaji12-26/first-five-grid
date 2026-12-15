@@ -320,6 +320,7 @@ Per-gap lists with names, types and coordinates are in `outputs/osm_facility_rev
 - Local demo: run `python reproduce.py`, then open `outputs/map.html`.
 - TODO(team): link to the hosted map or demo video.
 - Demo video, no sound: `deck_assets/demo_silent.mp4` (116 s), made of `demo_clip_1.mp4` to `demo_clip_7.mp4`. Rebuild with `python record_demo.py`. The dispatch part is a SIMULATION.
+- The recording enlarges on-screen text for readability; no numbers or labels differ from the map.
 - Pitch deck: `pitch_deck.pptx` in this repository, rebuilt with `python build_deck.py`. Its square-bracket placeholders are still to be filled in by hand.
 - TODO(team): link to the hosted pitch deck, if one is published.
 - TODO(team): link to the code repository.
