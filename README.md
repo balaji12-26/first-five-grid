@@ -119,6 +119,7 @@ Scripts:
 | `merge_desk_sites.py` | no | merge `candidate_sites.csv`, the Round-5 register rows that have coordinates, and the OSM fuel and restaurant pins into `candidate_sites_merged.csv`, with provenance and a merge log |
 | `southern_gap.py` | only with `--fetch` | OSRM routes from S28, S26, F001 and S17 to northbound sample points 0, 5, 10 and 14; where each joins the northbound carriageway; crossings used |
 | `compare_imagery_routing.py` | no | sets the satellite-imagery observations in `evidence/` against the saved OSRM routing and lists open discrepancies |
+| `record_demo.py` | map tiles only | records the seven demo clips of `outputs/map.html` at 1920x1080 and joins them into `deck_assets/demo_silent.mp4`; stops if the background tiles fail. Uses the installed Google Chrome, and ffmpeg if present, otherwise `mp4_tool.swift` on macOS |
 | `build_deck.py` | no | builds `pitch_deck.pptx` (ten slides, sources in the speaker notes) with the map screenshots in `deck_assets/`, and checks slide count and text fit |
 | `review_osm_facilities.py` | no | OSM-mapped facilities near the modelled stretch and inside its uncovered gaps (leads for a field check) |
 | `build_map.py` | no | `outputs/map.html` |
@@ -318,6 +319,7 @@ Per-gap lists with names, types and coordinates are in `outputs/osm_facility_rev
 
 - Local demo: run `python reproduce.py`, then open `outputs/map.html`.
 - TODO(team): link to the hosted map or demo video.
+- Demo video, no sound: `deck_assets/demo_silent.mp4` (116 s), made of `demo_clip_1.mp4` to `demo_clip_7.mp4`. Rebuild with `python record_demo.py`. The dispatch part is a SIMULATION.
 - Pitch deck: `pitch_deck.pptx` in this repository, rebuilt with `python build_deck.py`. Its square-bracket placeholders are still to be filled in by hand.
 - TODO(team): link to the hosted pitch deck, if one is published.
 - TODO(team): link to the code repository.

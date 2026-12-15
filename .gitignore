@@ -11,3 +11,5 @@ __pycache__/
 Thumbs.db
 desktop.ini
 *~
+# Temporary files the macOS video encoder leaves beside its output
+*.sb-*
