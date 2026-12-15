@@ -100,8 +100,9 @@ locations are not part of the coverage result.
 8. Feasibility
 Possible deployer on this corridor: NHAI and the toll operator.
 Elsewhere: state first-responder programmes. No operator has been
-approached. Cost per post is not yet estimated; a pilot would need a
-first-aid kit, training and refreshers for staff at each chosen post.
+approached. Cost per post is about ₹12,000 in the first year, for one
+shared first-aid kit, two trained responders and a year of upkeep. This
+is an indicative estimate from listed prices, not quotations.
 The tool itself runs on free data and open-source software and
 rebuilds from the repository with one command."""
 

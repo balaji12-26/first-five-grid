@@ -129,7 +129,7 @@ Scripts:
 | `southern_gap.py` | only with `--fetch` | OSRM routes from S28, S26, F001 and S17 to northbound sample points 0, 5, 10 and 14; where each joins the northbound carriageway; crossings used |
 | `compare_imagery_routing.py` | no | sets the satellite-imagery observations in `evidence/` against the saved OSRM routing and lists open discrepancies |
 | `record_demo.py` | map tiles only | records the seven demo clips of `outputs/map.html` at 1920x1080 and joins them into `deck_assets/demo_silent.mp4`; stops if the background tiles fail. Uses the installed Google Chrome, and ffmpeg if present, otherwise `mp4_tool.swift` on macOS |
-| `build_deck.py` | no | builds an earlier draft of the deck, `pitch_deck_draft.pptx`, with the map screenshots in `deck_assets/`; it never writes `pitch_deck.pptx` |
+| `build_deck.py` | no | builds an earlier draft of the deck, `pitch_deck_draft.pptx`, with the map screenshots in `deck_assets/`; the final `pitch_deck.pdf` was finished by hand |
 | `build_idea_doc.py` | no | builds `idea_description.docx` |
 | `review_osm_facilities.py` | no | OSM-mapped facilities near the modelled stretch and inside its uncovered gaps (leads for a field check) |
 | `build_map.py` | no | `outputs/map.html` |
@@ -327,13 +327,16 @@ No field visit, timed journey or site interview was carried out. These are limit
 
 Next steps, none of them started: a field census of the sites with `census_template.csv`, timed runs to set beside the assumed times, a ground check of the alignment and the median on the southern bypass, and official crash or black-spot locations.
 
+### Cost per post
+
+About ₹12,000 per post in the first year: one shared first-aid kit, two trained responders and a year of upkeep. This is an indicative estimate from listed prices, not quotations; nothing has been bought and no one has been trained. The items, sources and exclusions are in [`evidence/cost_estimate_2026-12-15.md`](evidence/cost_estimate_2026-12-15.md).
+
 ## 7. Demo and pitch links
 
 - Local demo: run `python reproduce.py`, then serve and open the map as shown in section 4.
-- Demo video with narration: link to be added.
 - Demo video, no sound: `deck_assets/demo_silent.mp4` (116 s), made of `demo_clip_1.mp4` to `demo_clip_7.mp4`. Rebuild with `python record_demo.py`. The dispatch part is a SIMULATION.
 - The recording enlarges on-screen text for readability; no numbers or labels differ from the map.
-- Pitch deck: [`pitch_deck.pptx`](pitch_deck.pptx). The final deck is finished by hand; `build_deck.py` produces the earlier draft.
+- Pitch deck: [`pitch_deck.pdf`](pitch_deck.pdf), finished by hand. `build_deck.py` produces the earlier draft, `pitch_deck_draft.pptx`.
 - Idea description: [`idea_description.docx`](idea_description.docx).
 - Narration: [`deck_assets/voiceover_script.md`](deck_assets/voiceover_script.md).
 - Code repository: <https://github.com/balaji12-26/first-five-grid>.
